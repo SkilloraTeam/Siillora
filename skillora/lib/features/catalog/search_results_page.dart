@@ -25,13 +25,44 @@ class SearchResultsPage extends StatefulWidget {
   final bool autofocus;
 
   @override
-  State<SearchResultsPage> createState() => _SearchResultsPageState();
+  State<SearchResultsPage> createState() =>
+      _SearchResultsPageState();
 }
 
 class _SearchResultsPageState extends State<SearchResultsPage> {
-  late final TextEditingController _query =
-      TextEditingController(text: widget.initialQuery);
-  late FilterOptions _options = FilterOptions(category: widget.category);
+  late final TextEditingController _query;
+
+  late FilterOptions _options;
+
+  late Future<List<Service>> _resultsFuture;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _query = TextEditingController(
+      text: widget.initialQuery,
+    );
+
+    _options = FilterOptions(
+      category: widget.category,
+    );
+
+    _resultsFuture = _loadResults();
+  }
+
+  Future<List<Service>> _loadResults() {
+    return ServiceRepository.searchFromSupabase(
+      _query.text.trim(),
+      _options,
+    );
+  }
+
+  void _refreshResults() {
+    setState(() {
+      _resultsFuture = _loadResults();
+    });
+  }
 
   @override
   void dispose() {
@@ -41,26 +72,42 @@ class _SearchResultsPageState extends State<SearchResultsPage> {
 
   Future<void> _openFilter() async {
     FocusScope.of(context).unfocus();
-    // rootNavigator: true supaya halaman filter menutupi bottom navigation.
-    final result = await Navigator.of(context, rootNavigator: true)
-        .push<FilterOptions>(appRoute(FilterPage(initial: _options)));
-    if (result != null && mounted) setState(() => _options = result);
+
+    final result =
+        await Navigator.of(context, rootNavigator: true)
+            .push<FilterOptions>(
+      appRoute(
+        FilterPage(initial: _options),
+      ),
+    );
+
+    if (result != null && mounted) {
+      setState(() {
+        _options = result;
+        _resultsFuture = _loadResults();
+      });
+    }
   }
 
-  void _openDetail(Service s) {
-    Navigator.of(context, rootNavigator: true)
-        .push(appRoute(ServiceDetailPage(service: s)));
+  void _openDetail(Service service) {
+    Navigator.of(context, rootNavigator: true).push(
+      appRoute(
+        ServiceDetailPage(service: service),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final query = _query.text.trim();
-    final results = ServiceRepository.search(query, _options);
-
     return Scaffold(
       body: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+          padding: const EdgeInsets.fromLTRB(
+            20,
+            12,
+            20,
+            0,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -68,48 +115,111 @@ class _SearchResultsPageState extends State<SearchResultsPage> {
                 title: 'Pencarian jasa',
                 subtitle: 'Temukan layanan yang kamu butuhkan',
               ),
+
               const SizedBox(height: 16),
+
               _SearchBox(
                 controller: _query,
                 autofocus: widget.autofocus,
                 filterCount: _options.activeCount,
-                onChanged: (_) => setState(() {}),
+                onChanged: (_) => _refreshResults(),
                 onFilter: _openFilter,
               ),
+
               const SizedBox(height: 18),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Hasil pencarian',
-                      style: AppText.sectionTitle.copyWith(fontSize: 16),
-                    ),
-                  ),
-                  Text('${results.length} jasa', style: AppText.subtitle),
-                ],
-              ),
-              const SizedBox(height: 12),
+
               Expanded(
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 220),
-                  child: results.isEmpty
-                      ? _NoResults(
-                          key: const ValueKey('empty'),
-                          canReset: !_options.isDefault,
-                          onReset: () =>
-                              setState(() => _options = const FilterOptions()),
-                        )
-                      : ListView.separated(
-                          key: ValueKey('$query|${_options.hashCode}'),
-                          padding: const EdgeInsets.only(bottom: 20),
-                          itemCount: results.length,
-                          separatorBuilder: (_, _) => const SizedBox(height: 10),
-                          itemBuilder: (context, i) => ServiceCard(
-                            service: results[i],
-                            showTagline: true,
-                            onTap: () => _openDetail(results[i]),
+                child: FutureBuilder<List<Service>>(
+                  future: _resultsFuture,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState ==
+                        ConnectionState.waiting) {
+                      return const _LoadingResults();
+                    }
+
+                    if (snapshot.hasError) {
+                      return _ErrorResults(
+                        onRetry: _refreshResults,
+                      );
+                    }
+
+                    final results =
+                        snapshot.data ?? <Service>[];
+
+                    return Column(
+                      crossAxisAlignment:
+                          CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Hasil pencarian',
+                                style: AppText.sectionTitle
+                                    .copyWith(fontSize: 16),
+                              ),
+                            ),
+                            Text(
+                              '${results.length} jasa',
+                              style: AppText.subtitle,
+                            ),
+                          ],
+                        ),
+
+                        const SizedBox(height: 12),
+
+                        Expanded(
+                          child: AnimatedSwitcher(
+                            duration: const Duration(
+                              milliseconds: 220,
+                            ),
+                            child: results.isEmpty
+                                ? _NoResults(
+                                    key: const ValueKey('empty'),
+                                    canReset:
+                                        !_options.isDefault,
+                                    onReset: () {
+                                      setState(() {
+                                        _options =
+                                            const FilterOptions();
+
+                                        _resultsFuture =
+                                            _loadResults();
+                                      });
+                                    },
+                                  )
+                                : ListView.separated(
+                                    key: ValueKey(
+                                      '${_query.text}|'
+                                      '${_options.hashCode}',
+                                    ),
+                                    padding:
+                                        const EdgeInsets.only(
+                                      bottom: 20,
+                                    ),
+                                    itemCount: results.length,
+                                    separatorBuilder:
+                                        (_, _) =>
+                                            const SizedBox(
+                                      height: 10,
+                                    ),
+                                    itemBuilder: (context, index) {
+                                      final service =
+                                          results[index];
+
+                                      return ServiceCard(
+                                        service: service,
+                                        showTagline: true,
+                                        onTap: () =>
+                                            _openDetail(service),
+                                      );
+                                    },
+                                  ),
                           ),
                         ),
+                      ],
+                    );
+                  },
                 ),
               ),
             ],
@@ -119,6 +229,10 @@ class _SearchResultsPageState extends State<SearchResultsPage> {
     );
   }
 }
+
+// ============================================================
+// SEARCH BOX
+// ============================================================
 
 class _SearchBox extends StatelessWidget {
   const _SearchBox({
@@ -143,27 +257,43 @@ class _SearchBox extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.card,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.fieldBorder.withValues(alpha: 0.7)),
+        border: Border.all(
+          color: AppColors.fieldBorder.withValues(
+            alpha: 0.7,
+          ),
+        ),
       ),
       child: Row(
         children: [
-          const Icon(Icons.search_rounded, size: 19, color: AppColors.sky),
+          const Icon(
+            Icons.search_rounded,
+            size: 19,
+            color: AppColors.sky,
+          ),
+
           const SizedBox(width: 10),
+
           Expanded(
             child: TextField(
               controller: controller,
               autofocus: autofocus,
               onChanged: onChanged,
               textInputAction: TextInputAction.search,
-              style: AppText.input.copyWith(fontSize: 13),
+              style: AppText.input.copyWith(
+                fontSize: 13,
+              ),
               decoration: InputDecoration(
                 isDense: true,
                 border: InputBorder.none,
-                hintText: 'Cari jasa, keahlian, mahasiswa...',
-                hintStyle: AppText.hint.copyWith(fontSize: 13),
+                hintText:
+                    'Cari jasa, keahlian, mahasiswa...',
+                hintStyle: AppText.hint.copyWith(
+                  fontSize: 13,
+                ),
               ),
             ),
           ),
+
           if (controller.text.isNotEmpty)
             GestureDetector(
               onTap: () {
@@ -172,7 +302,10 @@ class _SearchBox extends StatelessWidget {
               },
               behavior: HitTestBehavior.opaque,
               child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                padding: EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 8,
+                ),
                 child: Icon(
                   Icons.close_rounded,
                   size: 18,
@@ -180,12 +313,20 @@ class _SearchBox extends StatelessWidget {
                 ),
               ),
             ),
+
           Pressable(
             onTap: onFilter,
             scale: 0.94,
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              padding: EdgeInsets.fromLTRB(14, 8, filterCount > 0 ? 8 : 14, 8),
+              duration: const Duration(
+                milliseconds: 200,
+              ),
+              padding: EdgeInsets.fromLTRB(
+                14,
+                8,
+                filterCount > 0 ? 8 : 14,
+                8,
+              ),
               decoration: BoxDecoration(
                 color: AppColors.mist,
                 borderRadius: BorderRadius.circular(18),
@@ -200,8 +341,10 @@ class _SearchBox extends StatelessWidget {
                       color: AppColors.navyDeep,
                     ),
                   ),
+
                   if (filterCount > 0) ...[
                     const SizedBox(width: 6),
+
                     Container(
                       width: 18,
                       height: 18,
@@ -229,8 +372,83 @@ class _SearchBox extends StatelessWidget {
   }
 }
 
+// ============================================================
+// LOADING
+// ============================================================
+
+class _LoadingResults extends StatelessWidget {
+  const _LoadingResults();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Center(
+      child: CircularProgressIndicator(
+        color: AppColors.navyDeep,
+      ),
+    );
+  }
+}
+
+// ============================================================
+// ERROR
+// ============================================================
+
+class _ErrorResults extends StatelessWidget {
+  const _ErrorResults({
+    required this.onRetry,
+  });
+
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(
+            Icons.cloud_off_outlined,
+            size: 42,
+            color: AppColors.textMuted,
+          ),
+
+          const SizedBox(height: 12),
+
+          Text(
+            'Gagal memuat jasa',
+            style: AppText.sectionTitle,
+          ),
+
+          const SizedBox(height: 5),
+
+          Text(
+            'Periksa koneksi internet dan coba kembali.',
+            textAlign: TextAlign.center,
+            style: AppText.subtitle,
+          ),
+
+          const SizedBox(height: 14),
+
+          AppTextLink(
+            label: 'Coba lagi',
+            onTap: onRetry,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ============================================================
+// EMPTY RESULTS
+// ============================================================
+
 class _NoResults extends StatelessWidget {
-  const _NoResults({super.key, required this.canReset, required this.onReset});
+  const _NoResults({
+    super.key,
+    required this.canReset,
+    required this.onReset,
+  });
 
   final bool canReset;
   final VoidCallback onReset;
@@ -242,8 +460,13 @@ class _NoResults extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text('Belum ada jasa yang cocok', style: AppText.sectionTitle),
+          Text(
+            'Belum ada jasa yang cocok',
+            style: AppText.sectionTitle,
+          ),
+
           const SizedBox(height: 4),
+
           Text(
             canReset
                 ? 'Coba longgarkan filter atau ganti kata kunci.'
@@ -251,9 +474,14 @@ class _NoResults extends StatelessWidget {
             textAlign: TextAlign.center,
             style: AppText.subtitle,
           ),
+
           if (canReset) ...[
             const SizedBox(height: 8),
-            AppTextLink(label: 'Atur ulang filter', onTap: onReset),
+
+            AppTextLink(
+              label: 'Atur ulang filter',
+              onTap: onReset,
+            ),
           ],
         ],
       ),

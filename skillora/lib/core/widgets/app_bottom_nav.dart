@@ -11,19 +11,32 @@ class NavItem {
   final IconData activeIcon;
 }
 
-/// Bottom navigation kustom. Tab aktif ditandai pil yang melebar
-/// dengan transisi, bukan sekadar pergantian warna.
 class AppBottomNav extends StatelessWidget {
   const AppBottomNav({
     super.key,
     required this.items,
     required this.currentIndex,
     required this.onChanged,
+    this.showAccountNotification = false,
+    this.showChatNotification = false,
   });
 
   final List<NavItem> items;
   final int currentIndex;
   final ValueChanged<int> onChanged;
+
+  final bool showAccountNotification;
+  final bool showChatNotification;
+
+  bool _hasNotification(int index) {
+    if (index >= items.length) return false;
+
+    return switch (items[index].label) {
+      'Akun' => showAccountNotification,
+      'Chat' => showChatNotification,
+      _ => false,
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -34,7 +47,9 @@ class AppBottomNav extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.card,
         border: Border(
-          top: BorderSide(color: AppColors.fieldBorder.withValues(alpha: 0.35)),
+          top: BorderSide(
+            color: AppColors.fieldBorder.withValues(alpha: 0.35),
+          ),
         ),
       ),
       child: Row(
@@ -44,6 +59,7 @@ class AppBottomNav extends StatelessWidget {
               child: _NavButton(
                 item: items[i],
                 selected: i == currentIndex,
+                showNotification: _hasNotification(i),
                 onTap: () => onChanged(i),
               ),
             ),
@@ -57,11 +73,13 @@ class _NavButton extends StatelessWidget {
   const _NavButton({
     required this.item,
     required this.selected,
+    required this.showNotification,
     required this.onTap,
   });
 
   final NavItem item;
   final bool selected;
+  final bool showNotification;
   final VoidCallback onTap;
 
   @override
@@ -91,11 +109,35 @@ class _NavButton extends StatelessWidget {
                 child: TweenAnimationBuilder<Color?>(
                   tween: ColorTween(end: color),
                   duration: const Duration(milliseconds: 200),
-                  builder: (context, c, _) => Icon(
-                    selected ? item.activeIcon : item.icon,
-                    size: 20,
-                    color: c,
-                  ),
+                  builder: (context, c, _) {
+                    return Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Icon(
+                          selected ? item.activeIcon : item.icon,
+                          size: 20,
+                          color: c,
+                        ),
+                        if (showNotification)
+                          Positioned(
+                            right: -5,
+                            top: -4,
+                            child: Container(
+                              width: 9,
+                              height: 9,
+                              decoration: BoxDecoration(
+                                color: Colors.red,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: Colors.white,
+                                  width: 1,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
                 ),
               ),
             ),

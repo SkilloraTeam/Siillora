@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/motion/motion.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../core/widgets/app_buttons.dart';
 import '../../core/widgets/app_text_field.dart';
+import 'data/datasources/auth_remote_data_source.dart';
 import '../shell/main_shell.dart';
 import 'forgot_password_page.dart';
 import 'register_page.dart';
@@ -23,11 +25,13 @@ class _LoginPageState extends State<LoginPage>
   final _email = TextEditingController();
   final _password = TextEditingController();
 
-  // Satu animasi pembuka: lingkaran muncul -> teks naik -> kartu naik.
+  final AuthRemoteDataSource _authDataSource = AuthRemoteDataSource();
+
   late final AnimationController _intro = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1100),
   );
+
   late final Animation<double> _artAnim = _interval(0.0, 0.7);
   late final Animation<double> _copyAnim = _interval(0.15, 0.75);
   late final Animation<double> _cardAnim = _interval(0.3, 1.0);
@@ -35,7 +39,8 @@ class _LoginPageState extends State<LoginPage>
   bool _introStarted = false;
   bool _loading = false;
 
-  Animation<double> _interval(double begin, double end) => CurvedAnimation(
+  Animation<double> _interval(double begin, double end) =>
+      CurvedAnimation(
         parent: _intro,
         curve: Interval(begin, end, curve: Curves.easeOutCubic),
       );
@@ -43,8 +48,11 @@ class _LoginPageState extends State<LoginPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+
     if (_introStarted) return;
+
     _introStarted = true;
+
     if (reduceMotion(context)) {
       _intro.value = 1;
     } else {
@@ -60,24 +68,105 @@ class _LoginPageState extends State<LoginPage>
     super.dispose();
   }
 
+  /// Proses login menggunakan Supabase Authentication.
   Future<void> _submit() async {
+    if (_loading) return;
+
     FocusScope.of(context).unfocus();
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    if (!(_formKey.currentState?.validate() ?? false)) {
+      return;
+    }
 
     setState(() => _loading = true);
-    // TODO: ganti dengan Supabase auth, mis.
-    // await supabase.auth.signInWithPassword(email: ..., password: ...);
-    await Future<void>.delayed(const Duration(milliseconds: 1200));
-    if (!mounted) return;
-    setState(() => _loading = false);
 
-    Navigator.pushReplacement(context, appRoute(const MainShell()));
+    try {
+      final response = await _authDataSource.signIn(
+        email: _email.text,
+        password: _password.text,
+      );
+
+      if (!mounted) return;
+
+      // Pastikan Supabase benar-benar memberikan sesi.
+      if (response.session == null) {
+        throw const AuthException(
+          'Sesi login tidak berhasil dibuat. Silakan coba kembali.',
+        );
+      }
+
+      TextInput.finishAutofillContext();
+
+      Navigator.pushReplacement(
+        context,
+        appRoute(const MainShell()),
+      );
+    } on AuthException catch (error) {
+      if (!mounted) return;
+
+      _showError(_translateAuthError(error.message));
+    } catch (error) {
+      if (!mounted) return;
+
+      _showError(
+        'Terjadi kesalahan saat login. Periksa koneksi internet dan coba lagi.',
+      );
+
+      debugPrint('Login error: $error');
+    } finally {
+      if (mounted) {
+        setState(() => _loading = false);
+      }
+    }
+  }
+
+  /// Mengubah pesan error Supabase menjadi pesan yang lebih mudah dipahami.
+  String _translateAuthError(String message) {
+    final error = message.toLowerCase();
+
+    if (error.contains('invalid login credentials')) {
+      return 'Email atau kata sandi yang kamu masukkan salah.';
+    }
+
+    if (error.contains('email not confirmed')) {
+      return 'Email belum diverifikasi. Silakan periksa kotak masuk email.';
+    }
+
+    if (error.contains('too many requests')) {
+      return 'Terlalu banyak percobaan. Silakan tunggu beberapa saat.';
+    }
+
+    if (error.contains('network') ||
+        error.contains('connection') ||
+        error.contains('socket')) {
+      return 'Tidak dapat terhubung ke server. Periksa koneksi internet.';
+    }
+
+    return message.isNotEmpty
+        ? message
+        : 'Login gagal. Silakan coba kembali.';
+  }
+
+  void _showError(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
   }
 
   String? _validateEmail(String? v) {
     final value = (v ?? '').trim();
-    if (value.isEmpty) return 'Email wajib diisi';
+
+    if (value.isEmpty) {
+      return 'Email wajib diisi';
+    }
+
     final ok = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(value);
+
     return ok ? null : 'Format email belum benar';
   }
 
@@ -127,7 +216,10 @@ class _LoginPageState extends State<LoginPage>
           child: FadeTransition(
             opacity: _artAnim,
             child: ScaleTransition(
-              scale: Tween<double>(begin: 0.8, end: 1).animate(_artAnim),
+              scale: Tween<double>(
+                begin: 0.8,
+                end: 1,
+              ).animate(_artAnim),
               child: const _Rings(),
             ),
           ),
@@ -172,16 +264,24 @@ class _LoginPageState extends State<LoginPage>
       padding: EdgeInsets.fromLTRB(24, 28, 24, 16 + bottomPad),
       decoration: const BoxDecoration(
         color: AppColors.card,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(28),
+        ),
       ),
       child: Form(
         key: _formKey,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Selamat datang!', style: AppText.title.copyWith(fontSize: 24)),
+            Text(
+              'Selamat datang!',
+              style: AppText.title.copyWith(fontSize: 24),
+            ),
             const SizedBox(height: 4),
-            Text('Masuk untuk melanjutkan.', style: AppText.subtitle),
+            Text(
+              'Masuk untuk melanjutkan.',
+              style: AppText.subtitle,
+            ),
             const SizedBox(height: 22),
             AppTextField(
               label: 'Email',
@@ -210,26 +310,32 @@ class _LoginPageState extends State<LoginPage>
               alignment: Alignment.centerRight,
               child: AppTextLink(
                 label: 'Lupa kata sandi?',
-                onTap: () => Navigator.push(
-                  context,
-                  appRoute(const ForgotPasswordPage()),
-                ),
+                onTap: _loading
+                    ? null
+                    : () => Navigator.push(
+                          context,
+                          appRoute(const ForgotPasswordPage()),
+                        ),
               ),
             ),
             const SizedBox(height: 6),
             PrimaryButton(
               label: 'MASUK',
               loading: _loading,
-              onPressed: _submit,
+              onPressed: _loading ? null : _submit,
             ),
             const SizedBox(height: 14),
-            Center(child: Text('atau', style: AppText.subtitle)),
+            Center(
+              child: Text('atau', style: AppText.subtitle),
+            ),
             const Spacer(),
             AppPromptLink(
               prompt: 'Belum punya akun? ',
               action: 'Daftar',
-              onTap: () =>
-                  Navigator.push(context, appRoute(const RegisterPage())),
+              onTap: () => Navigator.push(
+                context,
+                appRoute(const RegisterPage()),
+              ),
             ),
           ],
         ),
@@ -260,7 +366,10 @@ class _Rings extends StatelessWidget {
 }
 
 class _Dot extends StatelessWidget {
-  const _Dot({required this.size, required this.color});
+  const _Dot({
+    required this.size,
+    required this.color,
+  });
 
   final double size;
   final Color color;
@@ -270,7 +379,10 @@ class _Dot extends StatelessWidget {
     return Container(
       width: size,
       height: size,
-      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+      decoration: BoxDecoration(
+        color: color,
+        shape: BoxShape.circle,
+      ),
     );
   }
 }

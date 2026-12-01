@@ -10,13 +10,12 @@ import '../../core/widgets/pressable.dart';
 import 'order_model.dart';
 import 'widgets/file_row.dart';
 
-/// Kelola lampiran. Ketuk baris untuk memilih / membatalkan pilihan.
-/// Mengembalikan daftar berkas yang masih terpilih saat "SELESAI".
+/// Halaman untuk memilih dan mengelola lampiran pesanan.
 class AttachmentsPage extends StatefulWidget {
   const AttachmentsPage({
     super.key,
     required this.initial,
-    this.picker = pickSampleAttachment,
+    this.picker = pickLocalAttachment,
   });
 
   final List<Attachment> initial;
@@ -28,49 +27,83 @@ class AttachmentsPage extends StatefulWidget {
 
 class _AttachmentsPageState extends State<AttachmentsPage> {
   late final List<Attachment> _files = [...widget.initial];
+
   late final Set<Attachment> _selected = {...widget.initial};
+
   bool _picking = false;
 
   bool get _full => _files.length >= maxAttachments;
 
   Future<void> _add() async {
     if (_picking || _full) return;
+
     setState(() => _picking = true);
-    final file = await widget.picker(_files);
-    if (!mounted) return;
-    setState(() {
-      _picking = false;
+
+    try {
+      final file = await widget.picker(_files);
+
+      if (!mounted) return;
+
       if (file != null) {
-        _files.add(file);
-        _selected.add(file);
+        setState(() {
+          _files.add(file);
+          _selected.add(file);
+        });
       }
-    });
-    if (file == null) {
+    } catch (e) {
+      if (!mounted) return;
+
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text('Tidak ada berkas yang dipilih.')));
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              e.toString().replaceFirst('Exception: ', ''),
+            ),
+          ),
+        );
+    } finally {
+      if (mounted) {
+        setState(() => _picking = false);
+      }
     }
   }
 
-  void _toggle(Attachment f) {
+  void _toggle(Attachment file) {
     setState(() {
-      if (!_selected.remove(f)) _selected.add(f);
+      if (!_selected.remove(file)) {
+        _selected.add(file);
+      }
+    });
+  }
+
+  void _remove(Attachment file) {
+    setState(() {
+      _files.remove(file);
+      _selected.remove(file);
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    final n = _selected.length;
+    final count = _selected.length;
 
     return FlowScaffold(
       title: 'Lampiran pesanan',
-      subtitle: n == 0 ? 'Belum ada file dipilih' : '$n file dipilih',
+      subtitle: count == 0
+          ? 'Belum ada file dipilih'
+          : '$count file dipilih',
       bottom: PrimaryButton(
         label: 'SELESAI',
-        onPressed: () => Navigator.pop(
-          context,
-          [for (final f in _files) if (_selected.contains(f)) f],
-        ),
+        onPressed: () {
+          Navigator.pop(
+            context,
+            [
+              for (final file in _files)
+                if (_selected.contains(file)) file,
+            ],
+          );
+        },
       ),
       children: [
         AnimatedSize(
@@ -79,15 +112,16 @@ class _AttachmentsPageState extends State<AttachmentsPage> {
           alignment: Alignment.topCenter,
           child: Column(
             children: [
-              for (final f in _files)
+              for (final file in _files)
                 Padding(
-                  key: ValueKey(f.name),
+                  key: ValueKey(file.name),
                   padding: const EdgeInsets.only(bottom: 10),
                   child: PopIn(
                     child: _FileTile(
-                      file: f,
-                      selected: _selected.contains(f),
-                      onTap: () => _toggle(f),
+                      file: file,
+                      selected: _selected.contains(file),
+                      onTap: () => _toggle(file),
+                      onRemove: () => _remove(file),
                     ),
                   ),
                 ),
@@ -99,8 +133,8 @@ class _AttachmentsPageState extends State<AttachmentsPage> {
             child: Padding(
               padding: const EdgeInsets.only(bottom: 18),
               child: Text(
-                'Lampirkan brief, referensi, atau material supaya penyedia jasa '
-                'paham kebutuhanmu sejak awal.',
+                'Lampirkan brief, referensi, atau material supaya '
+                'penyedia jasa paham kebutuhanmu sejak awal.',
                 style: AppText.body,
               ),
             ),
@@ -109,7 +143,10 @@ class _AttachmentsPageState extends State<AttachmentsPage> {
           index: 1,
           child: Padding(
             padding: const EdgeInsets.only(top: 6, bottom: 8),
-            child: Text('Tambahkan file lain', style: AppText.label),
+            child: Text(
+              'Tambahkan file lain',
+              style: AppText.label,
+            ),
           ),
         ),
         Reveal(
@@ -121,11 +158,16 @@ class _AttachmentsPageState extends State<AttachmentsPage> {
               opacity: _full ? 0.5 : 1,
               duration: const Duration(milliseconds: 200),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 18,
+                ),
                 decoration: BoxDecoration(
                   color: AppColors.card,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppColors.fieldBorder.withValues(alpha: 0.7)),
+                  border: Border.all(
+                    color: AppColors.fieldBorder.withValues(alpha: 0.7),
+                  ),
                 ),
                 child: Row(
                   children: [
@@ -172,11 +214,17 @@ class _AttachmentsPageState extends State<AttachmentsPage> {
 }
 
 class _FileTile extends StatelessWidget {
-  const _FileTile({required this.file, required this.selected, required this.onTap});
+  const _FileTile({
+    required this.file,
+    required this.selected,
+    required this.onTap,
+    required this.onRemove,
+  });
 
   final Attachment file;
   final bool selected;
   final VoidCallback onTap;
+  final VoidCallback onRemove;
 
   @override
   Widget build(BuildContext context) {
@@ -190,12 +238,14 @@ class _FileTile extends StatelessWidget {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 220),
           curve: Curves.easeOut,
-          padding: const EdgeInsets.fromLTRB(14, 14, 16, 14),
+          padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
           decoration: BoxDecoration(
             color: selected ? AppColors.mist : AppColors.card,
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
-              color: selected ? Colors.transparent : AppColors.fieldBorder.withValues(alpha: 0.6),
+              color: selected
+                  ? Colors.transparent
+                  : AppColors.fieldBorder.withValues(alpha: 0.6),
             ),
           ),
           child: Row(
@@ -220,12 +270,17 @@ class _FileTile extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
+              IconButton(
+              onPressed: onRemove,
+              tooltip: 'Hapus lampiran',
+              icon: Icon(
+                Icons.close_rounded,
+                size: 19,
+                color: AppColors.navyDeep,
+              ),
+              ),
               AnimatedSwitcher(
                 duration: const Duration(milliseconds: 200),
-                switchInCurve: Curves.easeOutBack,
-                transitionBuilder: (child, anim) =>
-                    ScaleTransition(scale: anim, child: child),
                 child: selected
                     ? const Icon(
                         Icons.check_rounded,
@@ -239,7 +294,10 @@ class _FileTile extends StatelessWidget {
                         height: 18,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          border: Border.all(color: AppColors.fieldBorder, width: 1.4),
+                          border: Border.all(
+                            color: AppColors.fieldBorder,
+                            width: 1.4,
+                          ),
                         ),
                       ),
               ),
