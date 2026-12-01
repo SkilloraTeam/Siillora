@@ -12,13 +12,8 @@ enum OrderStatus {
 
   const OrderStatus(this.label, this.detailLabel, this.stage);
 
-  /// Label di daftar pesanan.
   final String label;
-
-  /// Label di halaman detail.
   final String detailLabel;
-
-  /// Posisi di garis status (0..3).
   final int stage;
 }
 
@@ -37,41 +32,58 @@ class PlacedOrder {
     this.revisionNote,
     this.rating,
     this.review,
+
+    // Informasi pembayaran
+    this.paymentStatus = 'unpaid',
+    this.paymentReference,
+    this.qrisUrl,
+    this.qrisString,
+    this.paymentExpiry,
   });
 
-  /// Tanpa tanda pagar, mis. "ORD-018".
   final String id;
   final Service service;
   final OrderStatus status;
   final String message;
   final DateTime deadline;
 
-  /// null = penyedia belum menetapkan harga.
   final int? price;
   final List<Attachment> attachments;
-
-  /// Berkas hasil dari penyedia jasa.
   final Attachment? result;
-
-  /// Catatan dari penyedia jasa untuk hasil akhir.
   final String? providerNote;
-
-  /// Permintaan revisi terakhir dari pembeli.
   final String? revisionNote;
-
-  /// Ulasan pembeli (1..5). null = belum mengulas.
   final int? rating;
   final String? review;
+
+  // Informasi pembayaran dari Supabase
+  final String paymentStatus;
+  final String? paymentReference;
+  final String? qrisUrl;
+  final String? qrisString;
+  final DateTime? paymentExpiry;
 
   bool get reviewed => rating != null;
 
   String get displayId => '#$id';
+
+  bool get isPaid => paymentStatus == 'paid';
+
+  bool get isPaymentPending => paymentStatus == 'pending';
+
+  bool get canPay =>
+      status == OrderStatus.dikerjakan &&
+      paymentStatus == 'unpaid';
 
   PlacedOrder copyWith({
     OrderStatus? status,
     String? revisionNote,
     int? rating,
     String? review,
+    String? paymentStatus,
+    String? paymentReference,
+    String? qrisUrl,
+    String? qrisString,
+    DateTime? paymentExpiry,
   }) =>
       PlacedOrder(
         id: id,
@@ -86,19 +98,17 @@ class PlacedOrder {
         revisionNote: revisionNote ?? this.revisionNote,
         rating: rating ?? this.rating,
         review: review ?? this.review,
+        paymentStatus: paymentStatus ?? this.paymentStatus,
+        paymentReference: paymentReference ?? this.paymentReference,
+        qrisUrl: qrisUrl ?? this.qrisUrl,
+        qrisString: qrisString ?? this.qrisString,
+        paymentExpiry: paymentExpiry ?? this.paymentExpiry,
       );
 }
 
-/// Penyimpanan pesanan di memori.
-/// TODO: ganti dengan query Supabase (tabel orders).
-class OrderStore extends ChangeNotifier {
-  OrderStore._();
-
-  static final instance = OrderStore._();
-
-  int _next = 18;
-
-  final List<PlacedOrder> _orders = [
+/// Membuat data awal pesanan.
+List<PlacedOrder> _initialOrders() {
+  return [
     PlacedOrder(
       id: 'ORD-015',
       service: ServiceRepository.byId('s1'),
@@ -137,12 +147,23 @@ class OrderStore extends ChangeNotifier {
       result: const Attachment('Reels_V1.pdf', 1572864),
     ),
   ];
+}
+
+/// Penyimpanan pesanan di memori.
+class OrderStore extends ChangeNotifier {
+  OrderStore._();
+
+  static final instance = OrderStore._();
+
+  int _next = 18;
+
+  final List<PlacedOrder> _orders = _initialOrders();
 
   List<PlacedOrder> get orders => List.unmodifiable(_orders);
 
   PlacedOrder? byId(String id) {
-    for (final o in _orders) {
-      if (o.id == id) return o;
+    for (final order in _orders) {
+      if (order.id == id) return order;
     }
     return null;
   }
@@ -156,29 +177,56 @@ class OrderStore extends ChangeNotifier {
       deadline: draft.deadline,
       attachments: draft.attachments,
     );
+
     _orders.insert(0, order);
     notifyListeners();
+
     return order;
   }
 
   void setStatus(String id, OrderStatus status) {
-    final i = _orders.indexWhere((o) => o.id == id);
-    if (i < 0) return;
-    _orders[i] = _orders[i].copyWith(status: status);
+    final index = _orders.indexWhere((order) => order.id == id);
+
+    if (index < 0) return;
+
+    _orders[index] = _orders[index].copyWith(status: status);
     notifyListeners();
   }
 
   void requestRevision(String id, String note) {
-    final i = _orders.indexWhere((o) => o.id == id);
-    if (i < 0) return;
-    _orders[i] = _orders[i].copyWith(status: OrderStatus.revisi, revisionNote: note);
+    final index = _orders.indexWhere((order) => order.id == id);
+
+    if (index < 0) return;
+
+    _orders[index] = _orders[index].copyWith(
+      status: OrderStatus.revisi,
+      revisionNote: note,
+    );
+
     notifyListeners();
   }
 
   void submitReview(String id, int rating, String review) {
-    final i = _orders.indexWhere((o) => o.id == id);
-    if (i < 0) return;
-    _orders[i] = _orders[i].copyWith(rating: rating, review: review);
+    final index = _orders.indexWhere((order) => order.id == id);
+
+    if (index < 0) return;
+
+    _orders[index] = _orders[index].copyWith(
+      rating: rating,
+      review: review,
+    );
+
+    notifyListeners();
+  }
+
+  @visibleForTesting
+  void resetForTesting() {
+    _orders
+      ..clear()
+      ..addAll(_initialOrders());
+
+    _next = 18;
+
     notifyListeners();
   }
 }

@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 
-import '../../core/motion/motion.dart';
 import '../../core/motion/reveal.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../core/utils/format.dart';
 import '../../core/widgets/flow_scaffold.dart';
 import '../../core/widgets/pressable.dart';
+import '../order/order_repository.dart';
 import '../order/placed_order.dart';
 import 'order_detail_page.dart';
 import 'order_status_chip.dart';
@@ -29,7 +29,7 @@ enum _Filter {
       };
 }
 
-/// Layar 17: daftar pesanan dengan penyaring status.
+/// Layar 17: daftar pesanan klien dari Supabase.
 class OrdersPage extends StatefulWidget {
   const OrdersPage({super.key, this.onBack});
 
@@ -40,43 +40,90 @@ class OrdersPage extends StatefulWidget {
 }
 
 class _OrdersPageState extends State<OrdersPage> {
-  final _store = OrderStore.instance;
   _Filter _filter = _Filter.semua;
+
+  late Future<List<PlacedOrder>> _ordersFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadOrders();
+  }
+
+  void _loadOrders() {
+    _ordersFuture = OrderRepository.instance.fetchMyOrders();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: _store,
-      builder: (context, _) {
-        final items = [
-          for (final o in _store.orders)
-            if (_filter.matches(o.status)) o,
-        ];
-
-        return FlowScaffold(
-          title: 'Kategori pesanan',
-          subtitle: 'Pantau pesanan yang kamu buat',
-          onBack: widget.onBack,
-          children: [
-            Reveal(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    for (final f in _Filter.values) ...[
-                      _FilterChip(
-                        label: f.label,
-                        selected: f == _filter,
-                        onTap: () => setState(() => _filter = f),
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                  ],
-                ),
-              ),
+    return FlowScaffold(
+      title: 'Kategori pesanan',
+      subtitle: 'Pantau pesanan yang kamu buat',
+      onBack: widget.onBack,
+      children: [
+        Reveal(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final f in _Filter.values) ...[
+                  _FilterChip(
+                    label: f.label,
+                    selected: f == _filter,
+                    onTap: () => setState(() => _filter = f),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+              ],
             ),
-            const SizedBox(height: 16),
-            AnimatedSwitcher(
+          ),
+        ),
+        const SizedBox(height: 16),
+        FutureBuilder<List<PlacedOrder>>(
+          future: _ordersFuture,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const Padding(
+                padding: EdgeInsets.only(top: 48),
+                child: Center(
+                  child: CircularProgressIndicator(),
+                ),
+              );
+            }
+
+            if (snapshot.hasError) {
+              return _OrdersMessage(
+                message: 'Gagal memuat pesanan.',
+                actionLabel: 'Coba lagi',
+                onAction: () {
+                  setState(_loadOrders);
+                },
+              );
+            }
+
+            final orders = snapshot.data ?? [];
+
+            final items = [
+              for (final order in orders)
+                if (_filter.matches(order.status)) order,
+            ];
+
+            if (items.isEmpty) {
+              return Padding(
+                padding: const EdgeInsets.only(top: 40),
+                child: Center(
+                  child: Text(
+                    orders.isEmpty
+                        ? 'Kamu belum memiliki pesanan.'
+                        : 'Belum ada pesanan di kategori ini.',
+                    style: AppText.subtitle,
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              );
+            }
+
+            return AnimatedSwitcher(
               duration: const Duration(milliseconds: 240),
               transitionBuilder: (child, anim) =>
                   FadeTransition(opacity: anim, child: child),
@@ -88,16 +135,6 @@ class _OrdersPageState extends State<OrdersPage> {
                 key: ValueKey(_filter),
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (items.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 40),
-                      child: Center(
-                        child: Text(
-                          'Belum ada pesanan di sini.',
-                          style: AppText.subtitle,
-                        ),
-                      ),
-                    ),
                   for (var i = 0; i < items.length; i++)
                     Padding(
                       key: ValueKey(items[i].id),
@@ -107,18 +144,57 @@ class _OrdersPageState extends State<OrdersPage> {
                         child: _OrderCard(
                           order: items[i],
                           onTap: () => Navigator.push(
-                            context,
-                            appRoute(OrderDetailPage(orderId: items[i].id)),
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => OrderDetailPage(
+                              orderId: items[i].id,
+                            ),
+                          ),
                           ),
                         ),
                       ),
                     ),
                 ],
               ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _OrdersMessage extends StatelessWidget {
+  const _OrdersMessage({
+    required this.message,
+    required this.actionLabel,
+    required this.onAction,
+  });
+
+  final String message;
+  final String actionLabel;
+  final VoidCallback onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 40),
+      child: Center(
+        child: Column(
+          children: [
+            Text(
+              message,
+              style: AppText.subtitle,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 12),
+            TextButton(
+              onPressed: onAction,
+              child: Text(actionLabel),
             ),
           ],
-        );
-      },
+        ),
+      ),
     );
   }
 }
@@ -149,7 +225,10 @@ class _FilterChip extends StatelessWidget {
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 220),
               curve: Curves.easeOut,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 7,
+              ),
               decoration: BoxDecoration(
                 color: selected ? AppColors.navyDeep : AppColors.mist,
                 borderRadius: BorderRadius.circular(20),
@@ -171,7 +250,10 @@ class _FilterChip extends StatelessWidget {
 }
 
 class _OrderCard extends StatelessWidget {
-  const _OrderCard({required this.order, required this.onTap});
+  const _OrderCard({
+    required this.order,
+    required this.onTap,
+  });
 
   final PlacedOrder order;
   final VoidCallback onTap;
@@ -179,6 +261,7 @@ class _OrderCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = order.service;
+
     return Pressable(
       onTap: onTap,
       scale: 0.98,
@@ -198,7 +281,11 @@ class _OrderCard extends StatelessWidget {
                 color: AppColors.mist,
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: Icon(s.icon, size: 24, color: AppColors.navyDeep),
+              child: Icon(
+                s.icon,
+                size: 24,
+                color: AppColors.navyDeep,
+              ),
             ),
             const SizedBox(width: 12),
             Expanded(

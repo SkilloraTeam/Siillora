@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/motion/motion.dart';
 import '../../core/motion/reveal.dart';
@@ -6,18 +7,70 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../core/widgets/app_buttons.dart';
 import '../../core/widgets/auth_header.dart';
+import '../auth/data/datasources/auth_remote_data_source.dart';
 import '../auth/login_page.dart';
+import 'account_store.dart';
 
-/// Layar 42: konfirmasi keluar dari akun.
-class LogoutConfirmPage extends StatelessWidget {
+/// Layar konfirmasi keluar dari akun.
+class LogoutConfirmPage extends StatefulWidget {
   const LogoutConfirmPage({super.key});
 
-  void _logout(BuildContext context) {
-    // TODO: akhiri sesi Supabase sebelum kembali ke halaman masuk.
-    Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
-      appRoute<void>(const LoginPage()),
-      (_) => false,
-    );
+  @override
+  State<LogoutConfirmPage> createState() => _LogoutConfirmPageState();
+}
+
+class _LogoutConfirmPageState extends State<LogoutConfirmPage> {
+  final AuthRemoteDataSource _authDataSource = AuthRemoteDataSource();
+
+  bool _loading = false;
+
+  /// Mengakhiri sesi Supabase dan membersihkan data akun lokal.
+  Future<void> _logout() async {
+    if (_loading) return;
+
+    setState(() => _loading = true);
+
+    try {
+      await _authDataSource.signOut();
+
+      if (!mounted) return;
+
+      // Bersihkan data profil yang tersimpan di aplikasi.
+      AccountStore.instance.clear();
+
+      // Hapus seluruh halaman sebelumnya dari navigation stack.
+      Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+        appRoute<void>(const LoginPage()),
+        (_) => false,
+      );
+    } on AuthException catch (error) {
+      if (!mounted) return;
+
+      _showError(error.message);
+    } catch (error) {
+      if (!mounted) return;
+
+      _showError(
+        'Gagal keluar dari akun. Silakan periksa koneksi dan coba kembali.',
+      );
+
+      debugPrint('Logout error: $error');
+    } finally {
+      if (mounted) {
+        setState(() => _loading = false);
+      }
+    }
+  }
+
+  void _showError(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
   }
 
   @override
@@ -28,7 +81,10 @@ class LogoutConfirmPage extends StatelessWidget {
           children: [
             const Padding(
               padding: EdgeInsets.fromLTRB(20, 12, 20, 0),
-              child: AuthHeader(title: 'Konfirmasi keluar', subtitle: 'Kamu yakin logout?'),
+              child: AuthHeader(
+                title: 'Konfirmasi keluar',
+                subtitle: 'Kamu yakin logout?',
+              ),
             ),
             Expanded(
               child: Padding(
@@ -78,12 +134,18 @@ class LogoutConfirmPage extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
               child: Column(
                 children: [
-                  PrimaryButton(label: 'YA, KELUAR', onPressed: () => _logout(context)),
+                  PrimaryButton(
+                    label: 'YA, KELUAR',
+                    loading: _loading,
+                    onPressed: _loading ? null : _logout,
+                  ),
                   const SizedBox(height: 10),
                   SecondaryButton(
                     label: 'BATAL',
                     tonal: true,
-                    onPressed: () => Navigator.pop(context),
+                    onPressed: _loading
+                        ? null
+                        : () => Navigator.pop(context),
                   ),
                 ],
               ),

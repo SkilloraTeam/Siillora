@@ -1,9 +1,16 @@
 import 'package:flutter/material.dart';
 
+import 'core/supabase/supabase_client.dart';
 import 'core/theme/app_theme.dart';
 import 'features/auth/login_page.dart';
 
-void main() => runApp(const SkilloraApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  await SupabaseClientManager.initialize();
+
+  runApp(const SkilloraApp());
+}
 
 class SkilloraApp extends StatelessWidget {
   const SkilloraApp({super.key});

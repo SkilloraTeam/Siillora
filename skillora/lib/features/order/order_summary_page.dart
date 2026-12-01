@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../../core/motion/motion.dart';
 import '../../core/motion/reveal.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
@@ -9,6 +8,7 @@ import '../../core/widgets/app_buttons.dart';
 import '../../core/widgets/flow_scaffold.dart';
 import 'edit_order_page.dart';
 import 'order_model.dart';
+import 'order_repository.dart';
 import 'order_sent_page.dart';
 import 'placed_order.dart';
 
@@ -29,26 +29,80 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
   bool _sending = false;
 
   Future<void> _edit() async {
-    final r = await Navigator.push<OrderDraft>(
+    final result = await Navigator.push<OrderDraft>(
       context,
-      appRoute<OrderDraft>(EditOrderPage(draft: _draft)),
+      MaterialPageRoute(
+        builder: (_) => EditOrderPage(draft: _draft),
+      ),
     );
-    if (r != null && mounted) setState(() => _draft = r);
+
+    if (result != null && mounted) {
+      setState(() => _draft = result);
+    }
   }
 
   Future<void> _send() async {
+    if (_sending) return;
+
     setState(() => _sending = true);
-    // TODO: kirim pesanan ke Supabase (tabel orders) + unggah lampiran.
-    await Future<void>.delayed(const Duration(milliseconds: 1100));
-    if (!mounted) return;
-    final order = OrderStore.instance.add(_draft);
-    await Navigator.push(context, appRoute(OrderSentPage(order: order)));
-    if (mounted) setState(() => _sending = false);
+
+    try {
+      final service = _draft.service;
+      final providerId = service.sellerUserId;
+
+      if (providerId == null || providerId.isEmpty) {
+        throw Exception(
+          'Identitas Seller tidak ditemukan. Silakan kembali ke marketplace.',
+        );
+      }
+
+      final orderId = await OrderRepository.instance.createOrder(
+        serviceId: service.id,
+        providerId: providerId,
+        description: _draft.message,
+        deadline: _draft.deadline,
+        agreedPrice: service.price,
+      );
+
+      if (!mounted) return;
+
+      final order = PlacedOrder(
+        id: orderId,
+        service: service,
+        status: OrderStatus.menunggu,
+        message: _draft.message,
+        deadline: _draft.deadline,
+        price: service.price,
+        attachments: _draft.attachments,
+      );
+
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => OrderSentPage(order: order),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            e.toString().replaceFirst('Exception: ', ''),
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _sending = false);
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final s = _draft.service;
+    final service = _draft.service;
 
     return FlowScaffold(
       title: 'Ringkasan pesanan',
@@ -56,9 +110,16 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
       bottom: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          SecondaryButton(label: 'EDIT PESANAN', onPressed: _sending ? null : _edit),
+          SecondaryButton(
+            label: 'EDIT PESANAN',
+            onPressed: _sending ? null : _edit,
+          ),
           const SizedBox(height: 10),
-          PrimaryButton(label: 'KIRIM PESANAN', loading: _sending, onPressed: _send),
+          PrimaryButton(
+            label: 'KIRIM PESANAN',
+            loading: _sending,
+            onPressed: _sending ? null : _send,
+          ),
         ],
       ),
       children: [
@@ -78,19 +139,32 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
                     color: AppColors.navyDeep,
                     shape: BoxShape.circle,
                   ),
-                  child: Icon(s.icon, size: 18, color: Colors.white),
+                  child: Icon(
+                    service.icon,
+                    size: 18,
+                    color: Colors.white,
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(s.title, style: AppText.label.copyWith(fontSize: 13.5)),
+                      Text(
+                        service.title,
+                        style: AppText.label.copyWith(fontSize: 13.5),
+                      ),
                       const SizedBox(height: 1),
-                      Text(s.seller, style: AppText.subtitle.copyWith(fontSize: 11)),
+                      Text(
+                        service.seller,
+                        style: AppText.subtitle.copyWith(fontSize: 11),
+                      ),
                       const SizedBox(height: 6),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 3,
+                        ),
                         decoration: BoxDecoration(
                           color: AppColors.mist,
                           borderRadius: BorderRadius.circular(20),
@@ -111,7 +185,13 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
           ),
         ),
         const SizedBox(height: 22),
-        Reveal(index: 1, child: Text('Detail pesanan', style: AppText.sectionTitle)),
+        Reveal(
+          index: 1,
+          child: Text(
+            'Detail pesanan',
+            style: AppText.sectionTitle,
+          ),
+        ),
         const SizedBox(height: 10),
         Reveal(
           index: 2,
@@ -129,11 +209,17 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Pesan jasa', style: AppText.subtitle.copyWith(fontSize: 11)),
+                  Text(
+                    'Pesan jasa',
+                    style: AppText.subtitle.copyWith(fontSize: 11),
+                  ),
                   const SizedBox(height: 4),
                   Text(
                     _draft.message,
-                    style: AppText.label.copyWith(fontSize: 12.5, height: 1.45),
+                    style: AppText.label.copyWith(
+                      fontSize: 12.5,
+                      height: 1.45,
+                    ),
                   ),
                   const _Rule(),
                   _KeyValue(
@@ -141,7 +227,10 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
                     value: formatTanggal(_draft.deadline),
                   ),
                   const _Rule(),
-                  Text('Lampiran', style: AppText.subtitle.copyWith(fontSize: 11)),
+                  Text(
+                    'Lampiran',
+                    style: AppText.subtitle.copyWith(fontSize: 11),
+                  ),
                   const SizedBox(height: 6),
                   if (_draft.attachments.isEmpty)
                     Text(
@@ -149,14 +238,14 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
                       style: AppText.body.copyWith(fontSize: 12),
                     )
                   else
-                    for (final f in _draft.attachments)
+                    for (final file in _draft.attachments)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 6),
                         child: Row(
                           children: [
                             Expanded(
                               child: Text(
-                                f.name,
+                                file.name,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: AppText.label.copyWith(fontSize: 12),
@@ -164,7 +253,7 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
                             ),
                             const SizedBox(width: 8),
                             Text(
-                              formatUkuranFile(f.sizeBytes),
+                              formatUkuranFile(file.sizeBytes),
                               style: AppText.subtitle.copyWith(fontSize: 11),
                             ),
                           ],
@@ -173,7 +262,7 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
                   const _Rule(),
                   _KeyValue(
                     label: 'Harga',
-                    value: 'Menunggu persetujuan',
+                    value: formatRupiah(service.price),
                     valueColor: _amber,
                   ),
                 ],
@@ -194,10 +283,13 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Selanjutnya', style: AppText.label.copyWith(fontSize: 11.5)),
+                Text(
+                  'Selanjutnya',
+                  style: AppText.label.copyWith(fontSize: 11.5),
+                ),
                 const SizedBox(height: 3),
                 Text(
-                  'Penyedia jasa akan menerima permintaanmu.',
+                  'Pesanan akan dikirim kepada penyedia jasa untuk ditinjau.',
                   style: AppText.subtitle.copyWith(
                     fontSize: 11.5,
                     color: AppColors.navyDeep,
@@ -227,7 +319,11 @@ class _Rule extends StatelessWidget {
 }
 
 class _KeyValue extends StatelessWidget {
-  const _KeyValue({required this.label, required this.value, this.valueColor});
+  const _KeyValue({
+    required this.label,
+    required this.value,
+    this.valueColor,
+  });
 
   final String label;
   final String value;
@@ -238,7 +334,10 @@ class _KeyValue extends StatelessWidget {
     return Row(
       children: [
         Expanded(
-          child: Text(label, style: AppText.subtitle.copyWith(fontSize: 11.5)),
+          child: Text(
+            label,
+            style: AppText.subtitle.copyWith(fontSize: 11.5),
+          ),
         ),
         AnimatedSwitcher(
           duration: const Duration(milliseconds: 220),
