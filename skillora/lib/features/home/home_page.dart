@@ -454,61 +454,19 @@ class _PromoBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(
-        18,
-        18,
-        18,
-        16,
-      ),
-      decoration: BoxDecoration(
-        color: AppColors.navy,
+    return Pressable(
+      onTap: onTap,
+      scale: 0.985,
+      child: ClipRRect(
         borderRadius: BorderRadius.circular(18),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'PUNYA PROYEK?',
-            style: AppText.brand.copyWith(
-              fontSize: 10,
-            ),
+        child: AspectRatio(
+          aspectRatio: 2.6,
+          child: Image.asset(
+            'lib/images/landing_page_banner.jpeg',
+            width: double.infinity,
+            fit: BoxFit.cover,
           ),
-
-          const SizedBox(height: 8),
-
-          Text(
-            'Temukan partner\nkreatif dari kampusmu.',
-            style: AppText.headline.copyWith(
-              fontSize: 20,
-              letterSpacing: -0.3,
-            ),
-          ),
-
-          const SizedBox(height: 14),
-
-          Pressable(
-            onTap: onTap,
-            child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 9,
-              ),
-              decoration: BoxDecoration(
-                color: AppColors.mist,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                'Jelajahi jasa',
-                style: AppText.label.copyWith(
-                  fontSize: 12,
-                  color: AppColors.navyDeep,
-                ),
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

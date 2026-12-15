@@ -205,56 +205,15 @@ class _LoginPageState extends State<LoginPage>
   }
 
   Widget _buildHeader(BuildContext context) {
-    final topPad = MediaQuery.paddingOf(context).top;
-
-    return Stack(
-      clipBehavior: Clip.hardEdge,
-      children: [
-        Positioned(
-          right: -64,
-          top: 24,
-          child: FadeTransition(
-            opacity: _artAnim,
-            child: ScaleTransition(
-              scale: Tween<double>(
-                begin: 0.8,
-                end: 1,
-              ).animate(_artAnim),
-              child: const _Rings(),
-            ),
-          ),
-        ),
-        FadeTransition(
-          opacity: _copyAnim,
-          child: SlideTransition(
-            position: Tween<Offset>(
-              begin: const Offset(0, 0.12),
-              end: Offset.zero,
-            ).animate(_copyAnim),
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(24, topPad + 44, 24, 40),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('RUANG KARYA', style: AppText.brand),
-                  const SizedBox(height: 14),
-                  Text(
-                    'Temukan talenta,\nwujudkan ide.',
-                    style: AppText.headline,
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    'Marketplace jasa kreatif mahasiswa.',
-                    style: AppText.onDarkBody,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
+  return SizedBox(
+    width: double.infinity,
+    height: 240,
+    child: Image.asset(
+      'lib/images/login_page_banner.jpeg',
+      fit: BoxFit.cover,
+    ),
+  );
+}
 
   Widget _buildCard(BuildContext context) {
     final bottomPad = MediaQuery.paddingOf(context).bottom;
