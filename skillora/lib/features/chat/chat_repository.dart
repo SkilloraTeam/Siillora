@@ -4,7 +4,8 @@ import '../../core/supabase/supabase_client.dart';
 
 class ChatConversation {
   final String id;
-  final String orderId;
+  final String? orderId;
+  final String? serviceId;
   final String clientId;
   final String providerId;
   final String partnerName;
@@ -16,7 +17,8 @@ class ChatConversation {
 
   const ChatConversation({
     required this.id,
-    required this.orderId,
+    this.orderId,
+    this.serviceId,
     required this.clientId,
     required this.providerId,
     required this.partnerName,
@@ -30,7 +32,8 @@ class ChatConversation {
   factory ChatConversation.fromMap(Map<String, dynamic> map) {
     return ChatConversation(
       id: map['conversation_id'].toString(),
-      orderId: map['order_id'].toString(),
+      orderId: map['order_id']?.toString(),
+      serviceId: map['service_id']?.toString(),
       clientId: map['client_id'].toString(),
       providerId: map['provider_id'].toString(),
       partnerName: map['partner_name']?.toString() ?? 'Pengguna',
@@ -94,6 +97,7 @@ class ChatRepository {
   }
 
   /// Membuat atau mengambil percakapan berdasarkan pesanan.
+  /// Fungsi lama tetap dipertahankan.
   Future<String> getOrCreateConversation(String orderId) async {
     final userId = currentUserId;
 
@@ -138,6 +142,75 @@ class ChatRepository {
             .from('conversations')
             .select('conversation_id')
             .eq('order_id', orderId)
+            .single();
+
+        return retry['conversation_id'].toString();
+      }
+
+      rethrow;
+    }
+  }
+
+  /// Membuat atau mengambil percakapan langsung dari Detail Jasa.
+  Future<String> getOrCreateServiceConversation({
+    required String serviceId,
+    required String providerId,
+  }) async {
+    final clientId = currentUserId;
+
+    if (clientId == providerId) {
+      throw Exception('Anda tidak dapat menghubungi diri sendiri.');
+    }
+
+    // Pastikan layanan benar-benar dimiliki Provider tersebut.
+    final service = await _client
+        .from('services')
+        .select('service_id, user_id')
+        .eq('service_id', serviceId)
+        .single();
+
+    if (service['user_id'].toString() != providerId) {
+      throw Exception('Pemilik layanan tidak valid.');
+    }
+
+    // Cari percakapan yang sudah ada.
+    final existing = await _client
+        .from('conversations')
+        .select('conversation_id')
+        .eq('service_id', serviceId)
+        .eq('client_id', clientId)
+        .eq('provider_id', providerId)
+        .isFilter('order_id', null)
+        .maybeSingle();
+
+    if (existing != null) {
+      return existing['conversation_id'].toString();
+    }
+
+    try {
+      // Buat percakapan baru tanpa pesanan.
+      final created = await _client
+          .from('conversations')
+          .insert({
+            'order_id': null,
+            'service_id': serviceId,
+            'client_id': clientId,
+            'provider_id': providerId,
+          })
+          .select('conversation_id')
+          .single();
+
+      return created['conversation_id'].toString();
+    } on PostgrestException catch (error) {
+      // Tangani jika dua permintaan membuat percakapan bersamaan.
+      if (error.code == '23505') {
+        final retry = await _client
+            .from('conversations')
+            .select('conversation_id')
+            .eq('service_id', serviceId)
+            .eq('client_id', clientId)
+            .eq('provider_id', providerId)
+            .isFilter('order_id', null)
             .single();
 
         return retry['conversation_id'].toString();

@@ -8,15 +8,74 @@ import '../../core/utils/format.dart';
 import '../../core/widgets/app_buttons.dart';
 import '../../core/widgets/auth_header.dart';
 import '../../core/widgets/pressable.dart';
-import '../../core/navigation/shell_bus.dart';
 import '../favorites/favorites_store.dart';
 import '../order/order_form_page.dart';
+import '../chat/chat_detail_page.dart';
+import '../chat/chat_repository.dart';
 import 'service_model.dart';
 
 class ServiceDetailPage extends StatelessWidget {
   const ServiceDetailPage({super.key, required this.service});
 
   final Service service;
+
+  Future<void> _openChat(BuildContext context) async {
+    try {
+      final providerId = service.sellerUserId;
+
+      if (providerId == null || providerId.isEmpty) {
+        throw Exception(
+          'Identitas Provider tidak tersedia untuk layanan ini.',
+        );
+      }
+
+      final repository = ChatRepository.instance;
+
+      final conversationId =
+          await repository.getOrCreateServiceConversation(
+        serviceId: service.id,
+        providerId: providerId,
+      );
+
+      final conversations = await repository.fetchConversations();
+
+      ChatConversation? conversation;
+
+      for (final item in conversations) {
+        if (item.id == conversationId) {
+          conversation = item;
+          break;
+        }
+      }
+
+      if (conversation == null) {
+        throw Exception(
+          'Percakapan berhasil dibuat, tetapi tidak ditemukan dalam daftar chat.',
+        );
+      }
+
+      if (!context.mounted) return;
+
+      await Navigator.of(
+        context,
+        rootNavigator: true,
+      ).push(
+        appRoute(
+          ChatDetailPage(
+            chatConversation: conversation,
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!context.mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal membuka chat: $error'),
+        ),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -98,12 +157,7 @@ class ServiceDetailPage extends StatelessWidget {
                     const SizedBox(height: 18),
 
                     Pressable(
-                      onTap: () {
-                        Navigator.of(context, rootNavigator: true)
-                            .popUntil((r) => r.isFirst);
-
-                        ShellBus.requestChat(service.seller);
-                      },
+                      onTap: () => _openChat(context),
                       scale: 0.98,
                       child: Container(
                         padding: const EdgeInsets.symmetric(
