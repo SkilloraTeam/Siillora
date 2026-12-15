@@ -187,7 +187,25 @@ class ServiceDetailPage extends StatelessWidget {
   }
 }
 
-/// Kartu navy di bagian atas halaman.
+/// banner di bagian atas halaman.
+String _categoryBannerPath(String tagLabel) {
+  final key = tagLabel.toLowerCase().trim();
+  if (key.contains('design') || key.contains('desain') || key.contains('disain')) {
+    return 'lib/images/gambar_kategori/banner_kategori_disain.jpeg';
+  }
+  if (key.contains('program') || key.contains('coding') || key.contains('dev')) {
+    return 'lib/images/gambar_kategori/banner_kategori_pemrograman.jpeg';
+  }
+  if (key.contains('tulis') || key.contains('writ') || key.contains('panulis')) {
+    return 'lib/images/gambar_kategori/banner_kategori_panulisan.jpeg';
+  }
+  if (key.contains('data')) {
+    return 'lib/images/gambar_kategori/banner_kategori_data.jpeg';
+  }
+  return 'lib/images/gambar_kategori/banner_kategori_disain.jpeg';
+}
+
+/// Kartu banner kategori di bagian atas halaman Detail jasa.
 class _Hero extends StatelessWidget {
   const _Hero({required this.service});
 
@@ -195,89 +213,82 @@ class _Hero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final still = reduceMotion(context);
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(20),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            AppColors.navyDeep,
-            Color(0xFF1F3C6A),
-          ],
-        ),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 5,
-                  ),
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: SizedBox(
+        width: double.infinity,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: Image.asset(
+                _categoryBannerPath(service.tagLabel),
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => const DecoratedBox(
                   decoration: BoxDecoration(
-                    color: AppColors.mist,
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    service.tagLabel,
-                    style: AppText.label.copyWith(
-                      fontSize: 9.5,
-                      letterSpacing: 0.4,
-                      color: AppColors.navyDeep,
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [AppColors.navyDeep, Color(0xFF1F3C6A)],
                     ),
                   ),
                 ),
-                const SizedBox(height: 16),
-                Text(
-                  service.title,
-                  style: AppText.headline.copyWith(
-                    fontSize: 21,
-                    letterSpacing: -0.3,
+              ),
+            ),
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                    colors: [
+                      Colors.black.withValues(alpha: 0.55),
+                      Colors.black.withValues(alpha: 0.15),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  service.heroLine,
-                  style: AppText.onDarkBody.copyWith(fontSize: 12.5),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          TweenAnimationBuilder<double>(
-            tween: Tween(begin: still ? 1 : 0, end: 1),
-            duration: Duration(milliseconds: still ? 0 : 700),
-            curve: Curves.easeOutBack,
-            builder: (context, t, child) {
-              return Transform.scale(
-                scale: t,
-                child: child,
-              );
-            },
-            child: Container(
-              width: 76,
-              height: 76,
-              decoration: const BoxDecoration(
-                color: AppColors.sky,
-                shape: BoxShape.circle,
-              ),
-              child: Icon(
-                service.icon,
-                size: 34,
-                color: Colors.white,
               ),
             ),
-          ),
-        ],
+            Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.mist,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      service.tagLabel,
+                      style: AppText.label.copyWith(
+                        fontSize: 9.5,
+                        letterSpacing: 0.4,
+                        color: AppColors.navyDeep,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    service.title,
+                    style: AppText.headline.copyWith(
+                      fontSize: 21,
+                      letterSpacing: -0.3,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    service.heroLine,
+                    style: AppText.onDarkBody.copyWith(fontSize: 12.5),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

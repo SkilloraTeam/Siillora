@@ -54,11 +54,16 @@ dev_dependencies:
 
 # The following section is specific to Flutter packages.
 flutter:
-
-  # The following line ensures that the Material Icons font is
-  # included with your application, so that you can use the icons in
-  # the material Icons class.
   uses-material-design: true
+  assets:
+    - lib/images/login_page_banner.jpeg
+    - lib/images/landing_page_banner.jpeg
+    - lib/images/banner_universal.jpeg
+    - lib/images/banner_seller_dashboard.jpeg
+    - lib/images/gambar_kategori/banner_kategori_data.jpeg
+    - lib/images/gambar_kategori/banner_kategori_disain.jpeg
+    - lib/images/gambar_kategori/banner_kategori_panulisan.jpeg
+    - lib/images/gambar_kategori/banner_kategori_pemrograman.jpeg
 
   # To add assets to your application, add an assets section, like this:
   # assets:

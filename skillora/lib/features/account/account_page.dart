@@ -200,6 +200,7 @@ class AccountPage extends StatelessWidget {
   }
 }
 
+//benner halaman login
 class _ProfileCard extends StatelessWidget {
   const _ProfileCard({
     required this.account,
@@ -211,121 +212,145 @@ class _ProfileCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(18),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            AppColors.navyDeep,
-            AppColors.navyRing,
-          ],
-        ),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 54,
-            height: 54,
-            alignment: Alignment.center,
-            decoration: const BoxDecoration(
-              color: AppColors.mist,
-              shape: BoxShape.circle,
-            ),
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 200),
-              child: Text(
-                account.initial,
-                key: ValueKey(account.initial),
-                style: AppText.title.copyWith(
-                  color: AppColors.navyDeep,
-                  fontSize: 22,
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: SizedBox(
+        width: double.infinity,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: Image.asset(
+                'lib/images/banner_universal.jpeg',
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        AppColors.navyDeep,
+                        AppColors.navyRing,
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
-
-          const SizedBox(width: 14),
-
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 200),
-                  transitionBuilder: (child, animation) {
-                    return FadeTransition(
-                      opacity: animation,
-                      child: child,
-                    );
-                  },
-                  layoutBuilder: (current, previous) {
-                    return Stack(
-                      alignment: Alignment.centerLeft,
-                      children: [
-                        ...previous,
-                        ?current,
-                      ],
-                    );
-                  },
-                  child: Column(
-                    key: ValueKey(
-                      account.id + account.name + account.email,
-                    ),
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        account.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppText.sectionTitle.copyWith(
-                          color: Colors.white,
-                          fontSize: 16,
-                        ),
-                      ),
-
-                      const SizedBox(height: 1),
-
-                      Text(
-                        account.email,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppText.onDarkBody,
-                      ),
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                    colors: [
+                      Colors.black.withValues(alpha: 0.55),
+                      Colors.black.withValues(alpha: 0.18),
                     ],
                   ),
                 ),
-
-                const SizedBox(height: 10),
-
-                Pressable(
-                  onTap: onEdit,
-                  scale: 0.95,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  Container(
+                    width: 54,
+                    height: 54,
+                    alignment: Alignment.center,
+                    decoration: const BoxDecoration(
                       color: AppColors.mist,
-                      borderRadius: BorderRadius.circular(16),
+                      shape: BoxShape.circle,
                     ),
-                    child: Text(
-                      'Edit profil',
-                      style: AppText.label.copyWith(
-                        fontSize: 11,
-                        color: AppColors.navyDeep,
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 200),
+                      child: Text(
+                        account.initial,
+                        key: ValueKey(account.initial),
+                        style: AppText.title.copyWith(
+                          color: AppColors.navyDeep,
+                          fontSize: 22,
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 200),
+                          transitionBuilder: (child, animation) {
+                            return FadeTransition(
+                              opacity: animation,
+                              child: child,
+                            );
+                          },
+                          layoutBuilder: (current, previous) {
+                            return Stack(
+                              alignment: Alignment.centerLeft,
+                              children: [
+                                ...previous,
+                                ?current,
+                              ],
+                            );
+                          },
+                          child: Column(
+                            key: ValueKey(
+                              account.id + account.name + account.email,
+                            ),
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                account.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppText.sectionTitle.copyWith(
+                                  color: Colors.white,
+                                  fontSize: 16,
+                                ),
+                              ),
+                              const SizedBox(height: 1),
+                              Text(
+                                account.email,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppText.onDarkBody,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Pressable(
+                          onTap: onEdit,
+                          scale: 0.95,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.mist,
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: Text(
+                              'Edit profil',
+                              style: AppText.label.copyWith(
+                                fontSize: 11,
+                                color: AppColors.navyDeep,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
