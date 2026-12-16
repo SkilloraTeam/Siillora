@@ -1,23 +1,33 @@
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
+
 import '../catalog/service_model.dart';
 
 class Attachment {
-  const Attachment(this.name, this.sizeBytes);
+  const Attachment(
+    this.name,
+    this.sizeBytes, {
+    this.bytes,
+  });
 
   final String name;
   final int sizeBytes;
+  final Uint8List? bytes;
 
-  /// "Brief_Aplikasi.pdf" -> "PDF"
-  String get ext => name.contains('.') ? name.split('.').last.toUpperCase() : 'FILE';
+  String get ext =>
+      name.contains('.') ? name.split('.').last.toUpperCase() : 'FILE';
 
   @override
   bool operator ==(Object other) =>
-      other is Attachment && other.name == name && other.sizeBytes == sizeBytes;
+      other is Attachment &&
+      other.name == name &&
+      other.sizeBytes == sizeBytes;
 
   @override
   int get hashCode => Object.hash(name, sizeBytes);
 }
 
-/// Isi pesanan yang sedang disusun pembeli.
 class OrderDraft {
   const OrderDraft({
     required this.service,
@@ -44,25 +54,46 @@ class OrderDraft {
       );
 }
 
-/// Pemilih berkas. Sekarang masih berkas contoh supaya alur bisa dicoba.
-/// TODO: ganti dengan package file_picker (PNG, JPG, PDF) lalu isi
-/// [Attachment] dari berkas asli, dan unggah ke Supabase Storage.
-typedef AttachmentPicker = Future<Attachment?> Function(List<Attachment> existing);
-
-const _samples = [
-  Attachment('Brief_Aplikasi.pdf', 2516582),
-  Attachment('Referensi_Warna.png', 884736),
-  Attachment('Moodboard.jpg', 1363148),
-  Attachment('Alur_Pengguna.pdf', 1048576),
-  Attachment('Logo_Lama.png', 327680),
-];
+typedef AttachmentPicker = Future<Attachment?> Function(
+  List<Attachment> existing,
+);
 
 const maxAttachments = 5;
 
-Future<Attachment?> pickSampleAttachment(List<Attachment> existing) async {
-  await Future<void>.delayed(const Duration(milliseconds: 250));
-  for (final s in _samples) {
-    if (!existing.any((e) => e.name == s.name)) return s;
+Future<Attachment?> pickLocalAttachment(
+  List<Attachment> existing,
+) async {
+  // Buka File Explorer dan pilih satu file.
+  final file = await FilePicker.pickFile(
+    type: FileType.custom,
+    allowedExtensions: ['pdf', 'png', 'jpg', 'jpeg'],
+  );
+
+  // Pengguna membatalkan pemilihan.
+  if (file == null) {
+    return null;
   }
-  return null;
+
+  // Periksa duplikasi nama file.
+  final duplicate = existing.any(
+    (item) => item.name.toLowerCase() == file.name.toLowerCase(),
+  );
+
+  if (duplicate) {
+    throw Exception('File tersebut sudah ditambahkan.');
+  }
+
+  // Baca isi file asli.
+  final Uint8List bytes = await file.readAsBytes();
+
+  // Maksimal ukuran file 10 MB.
+  if (bytes.length > 10 * 1024 * 1024) {
+    throw Exception('Ukuran file maksimal 10 MB.');
+  }
+
+  return Attachment(
+    file.name,
+    bytes.length,
+    bytes: bytes,
+  );
 }

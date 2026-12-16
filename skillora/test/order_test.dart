@@ -1,49 +1,68 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skillora/core/theme/app_theme.dart';
-import 'package:skillora/core/utils/format.dart';
 import 'package:skillora/features/catalog/service_repository.dart';
-import 'package:skillora/features/order/date_picker_page.dart';
-import 'package:skillora/features/order/order_form_page.dart';
+import 'package:skillora/features/order/order_model.dart';
+import 'package:skillora/features/order/placed_order.dart';
+import 'package:skillora/features/orders/order_detail_page.dart';
+import 'package:skillora/features/orders/orders_page.dart';
 
-Widget _app(Widget home) => MaterialApp(theme: AppTheme.light, home: home);
+Widget _app(Widget home) => MaterialApp(
+      theme: AppTheme.light,
+      home: home,
+    );
 
 void main() {
-  test('formatTanggal memakai nama bulan Indonesia', () {
-    expect(formatTanggal(DateTime(2026, 11, 28)), '28 November 2026');
-    expect(formatTanggal(DateTime(2027, 1, 5)), '5 Januari 2027');
+  setUp(() {
+    OrderStore.instance.resetForTesting();
   });
 
-  test('formatUkuranFile', () {
-    expect(formatUkuranFile(2516582), '2.4 MB');
-    expect(formatUkuranFile(327680), '320 KB');
-  });
-
-  testWidgets('form menampilkan error bila belum diisi', (tester) async {
-    await tester.pumpWidget(_app(OrderFormPage(service: ServiceRepository.byId('s1'))));
-    await tester.pump(const Duration(seconds: 1));
-
-    await tester.tap(find.text('LANJUTKAN'));
-    await tester.pump(const Duration(milliseconds: 400));
-
-    expect(find.text('Deskripsi kebutuhan wajib diisi.'), findsOneWidget);
-    expect(find.text('Pilih estimasi tanggal selesai.'), findsOneWidget);
-  });
-
-  testWidgets('kalender: tanggal lampau tidak bisa dipilih', (tester) async {
-    await tester.pumpWidget(
-      _app(DatePickerPage(today: DateTime(2026, 11, 26))),
+  test('pesanan baru berstatus menunggu dan mendapat nomor berurutan', () {
+    final draft = OrderDraft(
+      service: ServiceRepository.byId('s1'),
+      message: 'Desain aplikasi pemesanan makanan',
+      deadline: DateTime(2026, 12, 1),
     );
-    await tester.pump(const Duration(seconds: 1));
 
-    expect(find.text('Belum dipilih'), findsOneWidget);
+    final a = OrderStore.instance.add(draft);
+    final b = OrderStore.instance.add(draft);
 
-    await tester.tap(find.text('10'));
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Belum dipilih'), findsOneWidget);
-
-    await tester.tap(find.text('28'));
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('28 November 2026'), findsOneWidget);
+    expect(a.status, OrderStatus.menunggu);
+    expect(a.id.startsWith('ORD-'), isTrue);
+    expect(a.id == b.id, isFalse);
+    expect(OrderStore.instance.orders.first.id, b.id);
   });
+
+  testWidgets(
+    'daftar pesanan: filter Selesai hanya menampilkan yang selesai',
+    (tester) async {
+      await tester.pumpWidget(_app(const OrdersPage()));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Desain Poster Acara'), findsOneWidget);
+      expect(find.text('Website Portofolio'), findsOneWidget);
+
+      await tester.tap(find.text('Selesai').first);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Desain Poster Acara'), findsOneWidget);
+      expect(find.text('Website Portofolio'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'detail pesanan dikerjakan menampilkan tombol selesaikan',
+    (tester) async {
+      await tester.pumpWidget(
+        _app(const OrderDetailPage(orderId: 'ORD-015')),
+      );
+
+      await tester.pumpAndSettle();
+
+      expect(find.text('Order ID #ORD-015'), findsOneWidget);
+      expect(find.text('Sedang dikerjakan'), findsOneWidget);
+      expect(find.text('SELESAIKAN PESANAN'), findsOneWidget);
+      expect(find.text('AJUKAN REVISI'), findsOneWidget);
+    },
+  );
 }

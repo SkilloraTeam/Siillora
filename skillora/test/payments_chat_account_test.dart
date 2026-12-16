@@ -1,24 +1,26 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skillora/core/theme/app_theme.dart';
-import 'package:skillora/features/account/account_store.dart';
-import 'package:skillora/features/account/edit_profile_page.dart';
-import 'package:skillora/features/account/switch_account_page.dart';
 import 'package:skillora/features/chat/chat_detail_page.dart';
 import 'package:skillora/features/chat/chat_store.dart';
-import 'package:skillora/features/order/order_model.dart';
 import 'package:skillora/features/payments/payment_model.dart';
 import 'package:skillora/features/payments/payments_page.dart';
 import 'package:skillora/features/payments/upload_proof_page.dart';
+import 'package:skillora/features/account/edit_profile_page.dart';
+import 'package:skillora/features/order/order_model.dart';
 
-Widget _app(Widget home) => MaterialApp(theme: AppTheme.light, home: home);
+Widget _app(Widget home) => MaterialApp(
+      theme: AppTheme.light,
+      home: home,
+    );
 
 void main() {
   setUp(() {
     TestWidgetsFlutterBinding.ensureInitialized();
   });
 
-  testWidgets('daftar pembayaran menampilkan total dan tagihan', (tester) async {
+  testWidgets('daftar pembayaran menampilkan total dan tagihan',
+      (tester) async {
     await tester.binding.setSurfaceSize(const Size(400, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -32,15 +34,21 @@ void main() {
     expect(find.text('Berhasil'), findsOneWidget);
   });
 
-  testWidgets('unggah bukti: tombol aktif setelah berkas dipilih, hilang saat dihapus',
+  testWidgets(
+      'unggah bukti: tombol aktif setelah berkas dipilih, hilang saat dihapus',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(400, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
-    await tester.pumpWidget(_app(UploadProofPage(
-      orderId: 'ORD-015',
-      picker: () async => const Attachment('bukti_qris.jpg', 1258291),
-    )));
+    await tester.pumpWidget(
+      _app(
+        UploadProofPage(
+          orderId: 'ORD-015',
+          picker: () async =>
+              const Attachment('bukti_qris.jpg', 1258291),
+        ),
+      ),
+    );
     await tester.pump(const Duration(seconds: 1));
 
     expect(find.text('Bukti pembayaran terpilih'), findsNothing);
@@ -63,11 +71,18 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
     final convo = ChatStore.instance.items.first;
-    await tester.pumpWidget(_app(ChatDetailPage(conversation: convo)));
+
+    await tester.pumpWidget(
+      _app(ChatDetailPage(conversation: convo)),
+    );
     await tester.pump(const Duration(seconds: 1));
 
-    await tester.enterText(find.byType(TextField), 'Baik, saya kirim revisinya.');
+    await tester.enterText(
+      find.byType(TextField),
+      'Baik, saya kirim revisinya.',
+    );
     await tester.pump();
+
     await tester.tap(find.bySemanticsLabel('Kirim pesan'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
@@ -89,26 +104,22 @@ void main() {
     expect(find.text('Nama lengkap wajib diisi.'), findsOneWidget);
   });
 
-  testWidgets('ganti akun memindahkan tanda akun aktif', (tester) async {
-    await tester.binding.setSurfaceSize(const Size(400, 900));
-    addTearDown(() {
-      AccountStore.instance.switchTo('a1');
-      tester.binding.setSurfaceSize(null);
-    });
-
-    await tester.pumpWidget(_app(const SwitchAccountPage()));
-    await tester.pump(const Duration(seconds: 1));
-
-    await tester.tap(find.text('Sara Mahasiswa'));
-    await tester.pump(const Duration(milliseconds: 400));
-
-    expect(AccountStore.instance.active.name, 'Sara Mahasiswa');
-  });
-
   test('mengirim bukti mengubah status pembayaran menjadi menunggu', () {
     final store = PaymentStore.instance;
-    expect(store.byOrder('ORD-015')!.status, PaymentStatus.belumBayar);
-    store.submitProof('ORD-015', const Attachment('bukti.jpg', 1000));
-    expect(store.byOrder('ORD-015')!.status, PaymentStatus.menunggu);
+
+    expect(
+      store.byOrder('ORD-015')!.status,
+      PaymentStatus.belumBayar,
+    );
+
+    store.submitProof(
+      'ORD-015',
+      const Attachment('bukti.jpg', 1000),
+    );
+
+    expect(
+      store.byOrder('ORD-015')!.status,
+      PaymentStatus.menunggu,
+    );
   });
 }

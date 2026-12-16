@@ -1,18 +1,42 @@
 import 'package:flutter/material.dart';
 
 enum ServiceCategory {
-  desain('Desain grafis', 'Desain', 'Logo, poster, UI/UX, ilustrasi',
-      Icons.auto_awesome_rounded),
-  web('Pengembangan web', 'Website', 'Website, landing page, aplikasi',
-      Icons.code_rounded),
-  penulisan('Penulisan', 'Penulisan', 'Artikel, laporan, proofreading',
-      Icons.description_outlined),
-  media('Foto & video', 'Foto & video', 'Editing, dokumentasi, motion',
-      Icons.play_arrow_rounded),
-  akademik('Akademik & data', 'Akademik', 'Analisis data, presentasi, riset',
-      Icons.insights_rounded),
-  lainnya('Layanan lainnya', 'Lainnya', 'Keahlian unik mahasiswa',
-      Icons.category_outlined);
+  desain(
+    'Desain grafis',
+    'Desain',
+    'Logo, poster, UI/UX, ilustrasi',
+    Icons.auto_awesome_rounded,
+  ),
+  web(
+    'Pengembangan web',
+    'Website',
+    'Website, landing page, aplikasi',
+    Icons.code_rounded,
+  ),
+  penulisan(
+    'Penulisan',
+    'Penulisan',
+    'Artikel, laporan, proofreading',
+    Icons.description_outlined,
+  ),
+  media(
+    'Foto & video',
+    'Foto & video',
+    'Editing, dokumentasi, motion',
+    Icons.play_arrow_rounded,
+  ),
+  akademik(
+    'Akademik & data',
+    'Akademik',
+    'Analisis data, presentasi, riset',
+    Icons.insights_rounded,
+  ),
+  lainnya(
+    'Layanan lainnya',
+    'Lainnya',
+    'Keahlian unik mahasiswa',
+    Icons.category_outlined,
+  );
 
   const ServiceCategory(
     this.label,
@@ -39,6 +63,7 @@ enum SortOption {
 
 class PortfolioItem {
   const PortfolioItem(this.title, this.description);
+
   final String title;
   final String description;
 }
@@ -55,6 +80,7 @@ class Service {
     required this.price,
     required this.category,
     required this.order,
+    this.sellerUserId,
     this.tag,
     this.pitch,
     this.iconOverride,
@@ -72,26 +98,30 @@ class Service {
   final int price;
   final ServiceCategory category;
 
-  /// Makin besar = makin baru. Dipakai untuk urutan "Terbaru".
+  // ID pemilik layanan dari Supabase Auth.
+  final String? sellerUserId;
+
   final int order;
-
-  /// Label kecil di kartu detail, mis. "DESAIN UI/UX".
   final String? tag;
-
-  /// Kalimat singkat di kartu detail. Kalau null, memakai [tagline].
   final String? pitch;
   final IconData? iconOverride;
   final List<PortfolioItem> portfolio;
   final String portfolioLabel;
 
   IconData get icon => iconOverride ?? category.icon;
+
   String get heroLine => pitch ?? tagline;
+
   String get sellerFirstName => seller.split(' ').first;
+
   String get portfolioFile => 'Portfolio_$sellerFirstName.pdf';
+
   String get tagLabel => (tag ?? category.shortLabel).toUpperCase();
 
   List<PortfolioItem> get portfolioItems =>
-      portfolio.isNotEmpty ? portfolio : [PortfolioItem(title, description)];
+      portfolio.isNotEmpty
+          ? portfolio
+          : [PortfolioItem(title, description)];
 }
 
 class FilterOptions {
@@ -115,7 +145,6 @@ class FilterOptions {
       maxPrice == maxPriceLimit &&
       sort == SortOption.relevan;
 
-  /// Jumlah filter yang aktif (untuk lencana di tombol Filter).
   int get activeCount =>
       (category != null ? 1 : 0) +
       ((minPrice != 0 || maxPrice != maxPriceLimit) ? 1 : 0) +

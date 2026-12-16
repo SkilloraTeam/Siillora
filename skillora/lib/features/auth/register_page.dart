@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/motion/motion.dart';
 import '../../core/theme/app_colors.dart';
@@ -7,6 +8,8 @@ import '../../core/theme/app_text.dart';
 import '../../core/widgets/app_buttons.dart';
 import '../../core/widgets/app_text_field.dart';
 import '../../core/widgets/auth_header.dart';
+import '../shell/main_shell.dart';
+import 'data/datasources/auth_remote_data_source.dart';
 import 'verify_email_page.dart';
 
 class RegisterPage extends StatefulWidget {
@@ -18,10 +21,13 @@ class RegisterPage extends StatefulWidget {
 
 class _RegisterPageState extends State<RegisterPage> {
   final _formKey = GlobalKey<FormState>();
+
   final _name = TextEditingController();
   final _email = TextEditingController();
   final _password = TextEditingController();
   final _confirm = TextEditingController();
+
+  final _authDataSource = AuthRemoteDataSource();
 
   bool _agreed = false;
   bool _loading = false;
@@ -36,20 +42,84 @@ class _RegisterPageState extends State<RegisterPage> {
   }
 
   Future<void> _submit() async {
+    // Mencegah request ganda.
+    if (_loading) return;
+
     FocusScope.of(context).unfocus();
+
+    // Validasi form.
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
-    setState(() => _loading = true);
-    // TODO: ganti dengan Supabase auth, mis.
-    // await supabase.auth.signUp(email: ..., password: ..., data: {'name': ...});
-    await Future<void>.delayed(const Duration(milliseconds: 1200));
-    if (!mounted) return;
-    setState(() => _loading = false);
+    // Pastikan pengguna menyetujui syarat dan ketentuan.
+    if (!_agreed) return;
 
-    Navigator.pushReplacement(
-      context,
-      appRoute(VerifyEmailPage(email: _email.text.trim())),
-    );
+    setState(() => _loading = true);
+
+    try {
+      // Mengirim data registrasi ke Supabase Auth.
+      final response = await _authDataSource.signUp(
+        nama: _name.text.trim(),
+        email: _email.text.trim(),
+        password: _password.text,
+      );
+
+      if (!mounted) return;
+
+      // Memastikan Supabase berhasil membuat user.
+      if (response.user == null) {
+        throw Exception(
+          'Pendaftaran gagal. Silakan coba kembali.',
+        );
+      }
+
+      // Menghentikan loading sebelum navigasi.
+      setState(() => _loading = false);
+
+      if (response.session == null) {
+        // Email confirmation aktif.
+        // Pengguna harus melakukan verifikasi email.
+        Navigator.pushReplacement(
+          context,
+          appRoute(
+            VerifyEmailPage(
+              email: _email.text.trim(),
+            ),
+          ),
+        );
+      } else {
+        // Email confirmation nonaktif.
+        // Supabase langsung memberikan session.
+        Navigator.pushAndRemoveUntil(
+          context,
+          appRoute(const MainShell()),
+          (route) => false,
+        );
+      }
+    } on AuthException catch (error) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.message),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Terjadi kesalahan saat mendaftar: $error',
+          ),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } finally {
+      if (mounted && _loading) {
+        setState(() => _loading = false);
+      }
+    }
   }
 
   @override
@@ -69,7 +139,9 @@ class _RegisterPageState extends State<RegisterPage> {
                     title: 'Buat akun',
                     subtitle: 'Mulai berkolaborasi di Ruang Karya',
                   ),
+
                   const SizedBox(height: 28),
+
                   AppTextField(
                     label: 'Nama lengkap',
                     hint: 'Nama sesuai profil',
@@ -79,12 +151,21 @@ class _RegisterPageState extends State<RegisterPage> {
                     autofillHints: const [AutofillHints.name],
                     validator: (v) {
                       final value = (v ?? '').trim();
-                      if (value.isEmpty) return 'Nama wajib diisi';
-                      if (value.length < 3) return 'Nama minimal 3 huruf';
+
+                      if (value.isEmpty) {
+                        return 'Nama wajib diisi';
+                      }
+
+                      if (value.length < 3) {
+                        return 'Nama minimal 3 huruf';
+                      }
+
                       return null;
                     },
                   ),
+
                   const SizedBox(height: 14),
+
                   AppTextField(
                     label: 'Email',
                     hint: 'nama@email.com',
@@ -94,13 +175,21 @@ class _RegisterPageState extends State<RegisterPage> {
                     autofillHints: const [AutofillHints.email],
                     validator: (v) {
                       final value = (v ?? '').trim();
-                      if (value.isEmpty) return 'Email wajib diisi';
-                      final ok = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
-                          .hasMatch(value);
+
+                      if (value.isEmpty) {
+                        return 'Email wajib diisi';
+                      }
+
+                      final ok = RegExp(
+                        r'^[^@\s]+@[^@\s]+\.[^@\s]+$',
+                      ).hasMatch(value);
+
                       return ok ? null : 'Format email belum benar';
                     },
                   ),
+
                   const SizedBox(height: 14),
+
                   AppTextField(
                     label: 'Kata sandi',
                     hint: 'Minimal 8 karakter',
@@ -108,34 +197,60 @@ class _RegisterPageState extends State<RegisterPage> {
                     isPassword: true,
                     textInputAction: TextInputAction.next,
                     autofillHints: const [AutofillHints.newPassword],
-                    validator: (v) => (v ?? '').length < 8
-                        ? 'Kata sandi minimal 8 karakter'
-                        : null,
+                    validator: (v) {
+                      if ((v ?? '').length < 8) {
+                        return 'Kata sandi minimal 8 karakter';
+                      }
+
+                      return null;
+                    },
                   ),
+
                   const SizedBox(height: 14),
+
                   AppTextField(
                     label: 'Konfirmasi kata sandi',
                     hint: 'Ulangi kata sandi',
                     controller: _confirm,
                     isPassword: true,
                     textInputAction: TextInputAction.done,
-                    onSubmitted: (_) => _agreed ? _submit() : null,
-                    validator: (v) => v != _password.text
-                        ? 'Kata sandi tidak sama'
-                        : null,
+                    onSubmitted: (_) {
+                      if (_agreed) {
+                        _submit();
+                      }
+                    },
+                    validator: (v) {
+                      if ((v ?? '').isEmpty) {
+                        return 'Konfirmasi kata sandi wajib diisi';
+                      }
+
+                      if (v != _password.text) {
+                        return 'Kata sandi tidak sama';
+                      }
+
+                      return null;
+                    },
                   ),
+
                   const SizedBox(height: 16),
+
                   _TermsCheck(
                     value: _agreed,
-                    onChanged: (v) => setState(() => _agreed = v),
+                    onChanged: (v) {
+                      setState(() => _agreed = v);
+                    },
                   ),
+
                   const SizedBox(height: 20),
+
                   PrimaryButton(
                     label: 'DAFTAR SEKARANG',
                     loading: _loading,
-                    onPressed: _agreed ? _submit : null,
+                    onPressed: _agreed && !_loading ? _submit : null,
                   ),
+
                   const SizedBox(height: 8),
+
                   AppPromptLink(
                     prompt: 'Sudah punya akun? ',
                     action: 'Masuk',
@@ -153,7 +268,10 @@ class _RegisterPageState extends State<RegisterPage> {
 
 /// Checkbox kustom: kotak terisi navy dan centang membesar saat dipilih.
 class _TermsCheck extends StatelessWidget {
-  const _TermsCheck({required this.value, required this.onChanged});
+  const _TermsCheck({
+    required this.value,
+    required this.onChanged,
+  });
 
   final bool value;
   final ValueChanged<bool> onChanged;
@@ -179,7 +297,9 @@ class _TermsCheck extends StatelessWidget {
                   color: value ? AppColors.navyDeep : Colors.transparent,
                   borderRadius: BorderRadius.circular(5),
                   border: Border.all(
-                    color: value ? AppColors.navyDeep : AppColors.fieldBorder,
+                    color: value
+                        ? AppColors.navyDeep
+                        : AppColors.fieldBorder,
                     width: 1.4,
                   ),
                 ),
@@ -194,7 +314,9 @@ class _TermsCheck extends StatelessWidget {
                   ),
                 ),
               ),
+
               const SizedBox(width: 10),
+
               Expanded(
                 child: Text(
                   'Saya menyetujui syarat dan ketentuan privasi',

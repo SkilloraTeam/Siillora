@@ -19,75 +19,115 @@ class EditProfilePage extends StatefulWidget {
 
 class _EditProfilePageState extends State<EditProfilePage> {
   final _form = GlobalKey<FormState>();
-  late final Account _account = AccountStore.instance.active;
-  late final _name = TextEditingController(text: _account.name);
-  late final _email = TextEditingController(text: _account.email);
-  late final _phone = TextEditingController(text: _account.phone);
+
+  late final TextEditingController _name;
+  late final TextEditingController _nim;
+  late final TextEditingController _programStudi;
+  late final TextEditingController _deskripsi;
+
   bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+
+    final account = AccountStore.instance.active;
+
+    _name = TextEditingController(text: account?.name ?? '');
+    _nim = TextEditingController(text: account?.nim ?? '');
+    _programStudi =
+        TextEditingController(text: account?.programStudi ?? '');
+    _deskripsi =
+        TextEditingController(text: account?.deskripsiDiri ?? '');
+  }
 
   @override
   void dispose() {
     _name.dispose();
-    _email.dispose();
-    _phone.dispose();
+    _nim.dispose();
+    _programStudi.dispose();
+    _deskripsi.dispose();
     super.dispose();
   }
 
-  String? _validateName(String? v) =>
-      (v == null || v.trim().isEmpty) ? 'Nama lengkap wajib diisi.' : null;
-
-  String? _validateEmail(String? v) {
-    final t = v?.trim() ?? '';
-    if (t.isEmpty) return 'Email wajib diisi.';
-    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(t)) {
-      return 'Format email belum benar.';
-    }
-    return null;
-  }
-
-  String? _validatePhone(String? v) {
-    final t = (v ?? '').trim();
-    if (t.isEmpty) return null;
-    if (!RegExp(r'^\+?[0-9]{9,15}$').hasMatch(t)) {
-      return 'Nomor telepon 9-15 angka.';
+  String? _validateName(String? value) {
+    if (value == null || value.trim().isEmpty) {
+      return 'Nama lengkap wajib diisi.';
     }
     return null;
   }
 
   Future<void> _save() async {
     if (!(_form.currentState?.validate() ?? false)) return;
+
+    if (!AccountStore.instance.hasAccount) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Data profil belum tersedia.'),
+        ),
+      );
+      return;
+    }
+
     setState(() => _saving = true);
-    // TODO: simpan ke tabel profiles di Supabase.
-    await Future<void>.delayed(const Duration(milliseconds: 600));
-    if (!mounted) return;
-    AccountStore.instance.updateActive(
-      name: _name.text.trim(),
-      email: _email.text.trim(),
-      phone: _phone.text.trim(),
-    );
-    final messenger = ScaffoldMessenger.of(context);
-    Navigator.pop(context);
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(const SnackBar(content: Text('Perubahan disimpan.')));
+
+    try {
+      await AccountStore.instance.updateActive(
+        name: _name.text.trim(),
+        nim: _nim.text.trim(),
+        programStudi: _programStudi.text.trim(),
+        deskripsiDiri: _deskripsi.text.trim(),
+      );
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Perubahan profil berhasil disimpan.'),
+          ),
+        );
+
+      Navigator.pop(context);
+    } catch (error) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('Gagal menyimpan profil: $error'),
+          ),
+        );
+    } finally {
+      if (mounted) {
+        setState(() => _saving = false);
+      }
+    }
   }
 
   void _photo() {
-    // TODO: sambungkan ke image_picker lalu unggah ke Storage.
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(const SnackBar(content: Text('Ubah foto belum tersedia.')));
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('Fitur ubah foto profil belum tersedia.'),
+        ),
+      );
   }
 
   @override
   Widget build(BuildContext context) {
+    final account = AccountStore.instance.active;
+
     return FlowScaffold(
       title: 'Edit profil',
       subtitle: 'Perbarui informasi akun',
       bottom: PrimaryButton(
         label: 'SIMPAN PERUBAHAN',
         loading: _saving,
-        onPressed: _save,
+        onPressed: _saving ? null : _save,
       ),
       children: [
         Reveal(
@@ -104,11 +144,17 @@ class _EditProfilePageState extends State<EditProfilePage> {
                   ),
                   child: ValueListenableBuilder<TextEditingValue>(
                     valueListenable: _name,
-                    builder: (context, v, _) {
-                      final t = v.text.trim();
+                    builder: (context, value, _) {
+                      final text = value.text.trim();
+
                       return Text(
-                        t.isEmpty ? '?' : t.substring(0, 1).toUpperCase(),
-                        style: AppText.title.copyWith(fontSize: 40, color: AppColors.navyDeep),
+                        text.isEmpty
+                            ? '?'
+                            : text.substring(0, 1).toUpperCase(),
+                        style: AppText.title.copyWith(
+                          fontSize: 40,
+                          color: AppColors.navyDeep,
+                        ),
                       );
                     },
                   ),
@@ -119,7 +165,12 @@ class _EditProfilePageState extends State<EditProfilePage> {
                   scale: 0.95,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(minHeight: 44),
-                    child: Center(child: Text('Ubah foto profil', style: AppText.link)),
+                    child: Center(
+                      child: Text(
+                        'Ubah foto profil',
+                        style: AppText.link,
+                      ),
+                    ),
                   ),
                 ),
               ],
@@ -127,6 +178,48 @@ class _EditProfilePageState extends State<EditProfilePage> {
           ),
         ),
         const SizedBox(height: 10),
+
+        // Informasi email dari akun Supabase.
+        if (account != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Email akun',
+                  style: AppText.body.copyWith(
+                    color: AppColors.navyDeep,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 16,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.mist,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    account.email,
+                    style: AppText.body,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  'Email dikelola melalui pengaturan autentikasi akun.',
+                  style: AppText.body.copyWith(
+                    color: AppColors.navyDeep.withValues(alpha: 0.6),
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+          ),
+
         Form(
           key: _form,
           child: Column(
@@ -143,30 +236,38 @@ class _EditProfilePageState extends State<EditProfilePage> {
                 ),
               ),
               const SizedBox(height: 14),
+
               Reveal(
                 index: 2,
                 child: AppTextField(
-                  label: 'Email',
-                  hint: 'nama@email.com',
-                  controller: _email,
-                  validator: _validateEmail,
-                  keyboardType: TextInputType.emailAddress,
+                  label: 'NIM',
+                  hint: 'Masukkan NIM kamu',
+                  controller: _nim,
                   textInputAction: TextInputAction.next,
-                  autofillHints: const [AutofillHints.email],
                 ),
               ),
               const SizedBox(height: 14),
+
               Reveal(
                 index: 3,
                 child: AppTextField(
-                  label: 'Nomor telepon',
-                  hint: '08xxxxxxxxxx',
-                  controller: _phone,
-                  validator: _validatePhone,
-                  keyboardType: TextInputType.phone,
-                  textInputAction: TextInputAction.done,
-                  onSubmitted: (_) => _save(),
-                  autofillHints: const [AutofillHints.telephoneNumber],
+                  label: 'Program Studi',
+                  hint: 'Contoh: Teknik Informatika',
+                  controller: _programStudi,
+                  textInputAction: TextInputAction.next,
+                ),
+              ),
+              const SizedBox(height: 14),
+
+              Reveal(
+                index: 4,
+                child: AppTextField(
+                  label: 'Deskripsi diri',
+                  hint: 'Ceritakan sedikit tentang diri kamu',
+                  controller: _deskripsi,
+                  minLines: 3,
+                  maxLines: 5,
+                  textInputAction: TextInputAction.newline,
                 ),
               ),
             ],
