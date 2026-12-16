@@ -1,3 +1,7 @@
+import 'dart:typed_data';
+
+import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../../../core/supabase/supabase_client.dart';
 
 class SellerIncomingOrder {
@@ -44,6 +48,8 @@ class SellerOrderRepository {
   static final SellerOrderRepository instance =
       SellerOrderRepository._();
 
+  static const String _bucket = 'order-deliverables';
+
   Future<List<SellerIncomingOrder>> fetchIncomingOrders() async {
     final supabase = SupabaseClientManager.client;
     final user = supabase.auth.currentUser;
@@ -70,7 +76,6 @@ class SellerOrderRepository {
         .order('tanggal_pesanan', ascending: false);
 
     final orders = List<Map<String, dynamic>>.from(response);
-
     final clientNames = await _fetchClientNames(orders);
 
     return orders.map((order) {
@@ -116,7 +121,6 @@ class SellerOrderRepository {
     });
   }
 
-  /// Mengambil nama klien melalui RPC yang dibatasi berdasarkan pesanan Seller.
   Future<Map<String, String>> _fetchClientNames(
     List<Map<String, dynamic>> orders,
   ) async {
@@ -144,11 +148,6 @@ class SellerOrderRepository {
     return result;
   }
 
-  /// Mengubah keputusan pesanan Seller melalui RPC.
-  ///
-  /// Keputusan yang diperbolehkan:
-  /// - accepted
-  /// - rejected
   Future<void> updateOrderStatus({
     required String orderId,
     required String newStatus,
@@ -175,14 +174,6 @@ class SellerOrderRepository {
     );
   }
 
-  /// Memulai pekerjaan melalui RPC.
-  ///
-  /// Seller hanya dapat memulai pekerjaan jika:
-  /// - Seller merupakan pemilik pesanan.
-  /// - Status pesanan adalah accepted.
-  /// - Status pembayaran adalah paid.
-  ///
-  /// Validasi utama dilakukan oleh PostgreSQL.
   Future<void> startOrder({
     required String orderId,
   }) async {
@@ -199,5 +190,113 @@ class SellerOrderRepository {
         'p_order_id': orderId,
       },
     );
+  }
+
+  /// Mengunggah hasil pekerjaan dan mengirimkannya ke Client.
+  Future<void> submitDeliverable({
+    required String orderId,
+    required Uint8List fileBytes,
+    required String fileName,
+    required String note,
+  }) async {
+    final supabase = SupabaseClientManager.client;
+    final user = supabase.auth.currentUser;
+
+    if (user == null) {
+      throw Exception('Pengguna belum login.');
+    }
+
+    if (fileBytes.isEmpty) {
+      throw Exception('File tidak boleh kosong.');
+    }
+
+    if (fileBytes.length > 10 * 1024 * 1024) {
+      throw Exception('Ukuran file maksimal 10 MB.');
+    }
+
+    final extension = fileName.split('.').last.toLowerCase();
+
+    const allowedTypes = {
+      'pdf': 'application/pdf',
+      'png': 'image/png',
+      'jpg': 'image/jpeg',
+      'jpeg': 'image/jpeg',
+      'webp': 'image/webp',
+    };
+
+    final contentType = allowedTypes[extension];
+
+    if (contentType == null) {
+      throw Exception('Format file harus PDF, PNG, JPG, atau WEBP.');
+    }
+
+    // Pastikan pesanan milik Seller dan berada pada tahap yang benar.
+    final order = await supabase
+        .from('orders')
+        .select('status_pesanan, provider_id')
+        .eq('order_id', orderId)
+        .eq('provider_id', user.id)
+        .single();
+
+    final status = order['status_pesanan']?.toString();
+
+    if (!['in_progress', 'revision_requested'].contains(status)) {
+      throw Exception(
+        'Pesanan belum dapat dikirim. Status saat ini: $status',
+      );
+    }
+
+    // Tentukan nomor versi hasil pekerjaan.
+    final previousVersions = await supabase
+        .from('order_deliverables')
+        .select('version')
+        .eq('order_id', orderId)
+        .order('version', ascending: false)
+        .limit(1);
+
+    final version = previousVersions.isEmpty
+        ? 1
+        : (previousVersions.first['version'] as num).toInt() + 1;
+
+    final safeFileName = fileName
+        .replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+
+    final filePath =
+        '$orderId/version-$version/${DateTime.now().millisecondsSinceEpoch}_$safeFileName';
+
+    // Upload ke Storage privat.
+    await supabase.storage.from(_bucket).uploadBinary(
+          filePath,
+          fileBytes,
+          fileOptions: FileOptions(
+            contentType: contentType,
+            upsert: false,
+          ),
+        );
+
+    try {
+      // Simpan metadata hasil pekerjaan.
+      await supabase.from('order_deliverables').insert({
+        'order_id': orderId,
+        'version': version,
+        'file_path': filePath,
+        'catatan_seller': note.trim(),
+        'status_review': 'pending_review',
+      });
+
+      // Kirim pesanan ke tahap pemeriksaan Client.
+      await supabase
+          .from('orders')
+          .update({
+            'status_pesanan': 'pending_review',
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
+          })
+          .eq('order_id', orderId)
+          .eq('provider_id', user.id);
+    } catch (error) {
+      // Bersihkan file jika penyimpanan metadata gagal.
+      await supabase.storage.from(_bucket).remove([filePath]);
+      rethrow;
+    }
   }
 }

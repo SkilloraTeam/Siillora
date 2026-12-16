@@ -5,10 +5,13 @@ import '../catalog/service_repository.dart';
 import 'order_model.dart';
 
 enum OrderStatus {
-  menunggu('Menunggu', 'Ditinjau', 0),
-  dikerjakan('Dikerjakan', 'Sedang dikerjakan', 1),
-  revisi('Revisi', 'Revisi berlangsung', 2),
-  selesai('Selesai', 'Selesai', 3);
+  menunggu('Menunggu', 'Menunggu konfirmasi Seller', 0),
+  diterima('Diterima', 'Menunggu pekerjaan dimulai', 1),
+  dikerjakan('Dikerjakan', 'Sedang dikerjakan', 2),
+  menungguReview('Menunggu Review', 'Menunggu pemeriksaan Client', 3),
+  revisi('Revisi', 'Revisi berlangsung', 3),
+  menungguPembayaran('Menunggu Pembayaran', 'Hasil disetujui Client', 4),
+  selesai('Selesai', 'Pesanan selesai', 5);
 
   const OrderStatus(this.label, this.detailLabel, this.stage);
 
@@ -32,8 +35,6 @@ class PlacedOrder {
     this.revisionNote,
     this.rating,
     this.review,
-
-    // Informasi pembayaran
     this.paymentStatus = 'unpaid',
     this.paymentReference,
     this.qrisUrl,
@@ -71,8 +72,8 @@ class PlacedOrder {
   bool get isPaymentPending => paymentStatus == 'pending';
 
   bool get canPay =>
-      status == OrderStatus.dikerjakan &&
-      paymentStatus == 'unpaid';
+      status == OrderStatus.menungguPembayaran &&
+      paymentStatus != 'paid';
 
   PlacedOrder copyWith({
     OrderStatus? status,

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/motion/reveal.dart';
 import '../../core/theme/app_colors.dart';
@@ -14,15 +15,14 @@ import '../../core/motion/motion.dart';
 
 import '../order/placed_order.dart';
 import '../order/order_repository.dart';
-import '../order/widgets/file_row.dart';
+import '../order/order_progress_repository.dart';
+import '../order/order_deliverable_repository.dart';
 
 import '../chat/chat_repository.dart';
 import '../chat/chat_detail_page.dart';
 
 import 'order_status_chip.dart';
-import 'result_page.dart';
 import 'review_page.dart';
-import 'revision_form_page.dart';
 import 'status_timeline.dart';
 
 class OrderDetailPage extends StatefulWidget {
@@ -39,14 +39,21 @@ class OrderDetailPage extends StatefulWidget {
 
 class _OrderDetailPageState extends State<OrderDetailPage> {
   late Future<PlacedOrder?> _orderFuture;
+  late Future<List<OrderDeliverable>> _deliverablesFuture;
+  late Stream<List<OrderProgressUpdate>> _progressStream;
 
   bool _openingChat = false;
   bool _creatingPayment = false;
+  bool _reviewingDeliverable = false;
 
   @override
   void initState() {
     super.initState();
     _loadOrder();
+    _loadDeliverables();
+
+    _progressStream =
+        OrderProgressRepository.instance.watchProgress(widget.orderId);
   }
 
   void _loadOrder() {
@@ -54,8 +61,16 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
         OrderRepository.instance.fetchOrderById(widget.orderId);
   }
 
+  void _loadDeliverables() {
+    _deliverablesFuture =
+        OrderDeliverableRepository.instance.fetchDeliverables(widget.orderId);
+  }
+
   void _retryLoad() {
-    setState(_loadOrder);
+    setState(() {
+      _loadOrder();
+      _loadDeliverables();
+    });
   }
 
   void _showMessage(String message) {
@@ -63,15 +78,22 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
 
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(content: Text(message)),
-      );
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  // Membuat transaksi QRIS melalui Supabase Edge Function.
-  // Batas waktu 30 detik mencegah UI terus menunggu tanpa batas.
+  // ============================================================
+  // PEMBAYARAN QRIS
+  // ============================================================
+
   Future<void> _createPayment(PlacedOrder order) async {
     if (_creatingPayment) return;
+
+    if (order.status != OrderStatus.menungguPembayaran) {
+      _showMessage(
+        'Pembayaran hanya tersedia setelah hasil pekerjaan disetujui.',
+      );
+      return;
+    }
 
     setState(() => _creatingPayment = true);
 
@@ -105,24 +127,18 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
         amount: order.price ?? 0,
       );
 
-      if (mounted) {
-        _retryLoad();
-      }
+      if (mounted) _retryLoad();
     } on TimeoutException {
       _showMessage(
-        'Permintaan melewati 30 detik. Transaksi mungkin sedang diproses '
-        'oleh server. Periksa status pembayaran sebelum mencoba kembali.',
+        'Permintaan melewati 30 detik. Transaksi mungkin sedang '
+        'diproses oleh server. Periksa status pembayaran.',
       );
 
-      if (mounted) {
-        _retryLoad();
-      }
+      if (mounted) _retryLoad();
     } catch (e) {
       _showMessage('Gagal membuat pembayaran: $e');
 
-      if (mounted) {
-        _retryLoad();
-      }
+      if (mounted) _retryLoad();
     } finally {
       if (mounted) {
         setState(() => _creatingPayment = false);
@@ -130,9 +146,13 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
     }
   }
 
-  // Membuka QRIS dari transaksi yang sudah tersimpan.
   Future<void> _showExistingQris(PlacedOrder order) async {
     if (_creatingPayment) return;
+
+    if (order.status != OrderStatus.menungguPembayaran) {
+      _showMessage('Pesanan belum memasuki tahap pembayaran.');
+      return;
+    }
 
     final qrString = order.qrisString;
 
@@ -151,9 +171,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
         amount: order.price ?? 0,
       );
 
-      if (mounted) {
-        _retryLoad();
-      }
+      if (mounted) _retryLoad();
     } catch (e) {
       _showMessage('Gagal menampilkan QRIS: $e');
     } finally {
@@ -163,9 +181,6 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
     }
   }
 
-  // Dialog QRIS.
-  // Menggunakan Dialog, bukan AlertDialog, untuk menghindari konflik
-  // intrinsic dimensions dengan LayoutBuilder pada QrImageView.
   Future<void> _showQrisDialog({
     required String qrString,
     required num amount,
@@ -208,16 +223,12 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
                       borderRadius: BorderRadius.circular(14),
                     ),
                     child: Center(
-                      child: SizedBox(
-                        width: 210,
-                        height: 210,
-                        child: QrImageView(
-                          data: qrString,
-                          version: QrVersions.auto,
-                          size: 210,
-                          backgroundColor: Colors.white,
-                          errorCorrectionLevel: QrErrorCorrectLevel.M,
-                        ),
+                      child: QrImageView(
+                        data: qrString,
+                        version: QrVersions.auto,
+                        size: 210,
+                        backgroundColor: Colors.white,
+                        errorCorrectionLevel: QrErrorCorrectLevel.M,
                       ),
                     ),
                   ),
@@ -250,7 +261,373 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
     );
   }
 
-  // Membuka percakapan Client dengan Seller.
+  // ============================================================
+  // REVIEW HASIL PEKERJAAN
+  // ============================================================
+
+  Future<void> _openDeliverable(OrderDeliverable deliverable) async {
+    if (deliverable.downloadUrl.isEmpty) {
+      _showMessage('Link file tidak tersedia. Muat ulang halaman.');
+      return;
+    }
+
+    try {
+      final opened = await launchUrl(
+        Uri.parse(deliverable.downloadUrl),
+        mode: LaunchMode.externalApplication,
+      );
+
+      if (!opened) {
+        _showMessage('File tidak dapat dibuka.');
+      }
+    } catch (e) {
+      _showMessage('Gagal membuka file: $e');
+    }
+  }
+
+  Future<void> _reviewDeliverable(
+    OrderDeliverable deliverable, {
+    required String decision,
+  }) async {
+    if (_reviewingDeliverable) return;
+
+    String? revisionNote;
+
+    if (decision == 'revision_requested') {
+      final controller = TextEditingController();
+
+      final result = await showDialog<String>(
+        context: context,
+        builder: (dialogContext) {
+          return AlertDialog(
+            title: const Text('Minta Revisi'),
+            content: TextField(
+              controller: controller,
+              maxLines: 4,
+              maxLength: 500,
+              decoration: const InputDecoration(
+                labelText: 'Catatan revisi',
+                hintText: 'Jelaskan bagian yang perlu diperbaiki...',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Batal'),
+              ),
+              ElevatedButton(
+                onPressed: () {
+                  if (controller.text.trim().length < 3) return;
+                  Navigator.pop(
+                    dialogContext,
+                    controller.text.trim(),
+                  );
+                },
+                child: const Text('Kirim Revisi'),
+              ),
+            ],
+          );
+        },
+      );
+
+      controller.dispose();
+
+      if (result == null) return;
+      revisionNote = result;
+    } else {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Setujui Hasil Pekerjaan?'),
+          content: const Text(
+            'Apakah Anda yakin hasil pekerjaan sudah sesuai? '
+            'Setelah disetujui, pesanan akan masuk ke tahap pembayaran.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Periksa Lagi'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Setujui Hasil'),
+            ),
+          ],
+        ),
+      );
+
+      if (confirmed != true) return;
+    }
+
+    if (!mounted) return;
+
+    setState(() => _reviewingDeliverable = true);
+
+    try {
+      await OrderDeliverableRepository.instance.reviewDeliverable(
+        deliverableId: deliverable.id,
+        decision: decision,
+        revisionNote: revisionNote,
+      );
+
+      if (!mounted) return;
+
+      if (decision == 'approved') {
+        _showMessage(
+          'Hasil pekerjaan disetujui. Silakan lanjutkan pembayaran.',
+        );
+      } else {
+        _showMessage(
+          'Permintaan revisi berhasil dikirim kepada Seller.',
+        );
+      }
+
+      _retryLoad();
+    } catch (e) {
+      _showMessage('Gagal memproses review: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _reviewingDeliverable = false);
+      }
+    }
+  }
+
+  String _deliverableStatusLabel(String status) {
+    switch (status) {
+      case 'pending_review':
+        return 'Menunggu pemeriksaan';
+      case 'approved':
+        return 'Disetujui';
+      case 'revision_requested':
+        return 'Revisi diminta';
+      default:
+        return status;
+    }
+  }
+
+  Color _deliverableStatusColor(String status) {
+    switch (status) {
+      case 'approved':
+        return Colors.green;
+      case 'revision_requested':
+        return Colors.deepOrange;
+      default:
+        return Colors.orange;
+    }
+  }
+
+  Widget _buildDeliverablesSection(PlacedOrder order) {
+    return FutureBuilder<List<OrderDeliverable>>(
+      future: _deliverablesFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Padding(
+            padding: EdgeInsets.all(20),
+            child: Center(child: CircularProgressIndicator()),
+          );
+        }
+
+        if (snapshot.hasError) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Gagal memuat hasil pekerjaan.',
+                style: AppText.body,
+              ),
+              TextButton.icon(
+                onPressed: () {
+                  setState(_loadDeliverables);
+                },
+                icon: const Icon(Icons.refresh),
+                label: const Text('Coba lagi'),
+              ),
+            ],
+          );
+        }
+
+        final deliverables = snapshot.data ?? [];
+
+        if (deliverables.isEmpty) {
+          return Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AppColors.card,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(
+              'Belum ada hasil dari penyedia jasa.',
+              style: AppText.body,
+            ),
+          );
+        }
+
+        return Column(
+          children: [
+            for (final deliverable in deliverables)
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: AppColors.card,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.mist),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Pressable(
+                      onTap: () => _openDeliverable(deliverable),
+                      scale: 0.98,
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 46,
+                            height: 46,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: AppColors.mist,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Icon(
+                              Icons.insert_drive_file_outlined,
+                              color: AppColors.navyDeep,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  deliverable.fileName,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppText.label.copyWith(fontSize: 12),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Versi ${deliverable.version} • '
+                                  '${formatTanggalPendek(deliverable.createdAt)}',
+                                  style: AppText.subtitle.copyWith(
+                                    fontSize: 10,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Icon(
+                            Icons.open_in_new_rounded,
+                            color: AppColors.navyDeep,
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (deliverable.sellerNote.trim().isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        'Catatan Seller',
+                        style: AppText.label.copyWith(fontSize: 11),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        deliverable.sellerNote,
+                        style: AppText.body.copyWith(fontSize: 12),
+                      ),
+                    ],
+                    const Divider(height: 24),
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.circle,
+                          size: 9,
+                          color: _deliverableStatusColor(
+                            deliverable.reviewStatus,
+                          ),
+                        ),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            _deliverableStatusLabel(
+                              deliverable.reviewStatus,
+                            ),
+                            style: AppText.label.copyWith(
+                              fontSize: 11,
+                              color: _deliverableStatusColor(
+                                deliverable.reviewStatus,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (deliverable.revisionNote != null &&
+                        deliverable.revisionNote!.trim().isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Colors.orange.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                        child: Text(
+                          'Catatan revisi: ${deliverable.revisionNote}',
+                          style: AppText.body.copyWith(fontSize: 11),
+                        ),
+                      ),
+                    ],
+                    if (order.status == OrderStatus.menungguReview &&
+                        deliverable.reviewStatus == 'pending_review') ...[
+                      const SizedBox(height: 14),
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          onPressed: _reviewingDeliverable
+                              ? null
+                              : () => _reviewDeliverable(
+                                    deliverable,
+                                    decision: 'approved',
+                                  ),
+                          icon: const Icon(Icons.check_circle_outline),
+                          label: const Text('Setujui Hasil'),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.green,
+                            foregroundColor: Colors.white,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: _reviewingDeliverable
+                              ? null
+                              : () => _reviewDeliverable(
+                                    deliverable,
+                                    decision: 'revision_requested',
+                                  ),
+                          icon: const Icon(Icons.edit_note_rounded),
+                          label: const Text('Minta Revisi'),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  // ============================================================
+  // CHAT
+  // ============================================================
+
   Future<void> _openChat(PlacedOrder order) async {
     if (order.status == OrderStatus.menunggu) {
       _showMessage(
@@ -265,9 +642,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
 
     try {
       final conversationId =
-          await ChatRepository.instance.getOrCreateConversation(
-        order.id,
-      );
+          await ChatRepository.instance.getOrCreateConversation(order.id);
 
       final conversations =
           await ChatRepository.instance.fetchConversations();
@@ -287,9 +662,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
         ),
       );
     } catch (e) {
-      _showMessage(
-        'Gagal membuka percakapan: ${e.toString()}',
-      );
+      _showMessage('Gagal membuka percakapan: $e');
     } finally {
       if (mounted) {
         setState(() => _openingChat = false);
@@ -306,66 +679,181 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       appRoute<bool>(ReviewPage(order: order)),
     );
 
-    if (mounted) {
-      _retryLoad();
-    }
+    if (mounted) _retryLoad();
   }
 
-  Future<void> _finish(
-    BuildContext context,
-    PlacedOrder order,
-  ) async {
-    final ok = await showModalBottomSheet<bool>(
-      context: context,
-      backgroundColor: AppColors.surface,
-      showDragHandle: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(20),
-        ),
-      ),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Selesaikan pesanan?',
-              style: AppText.sectionTitle,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Pastikan hasil sudah sesuai. Setelah diselesaikan, '
-              'kamu tidak bisa mengajukan revisi lagi.',
-              style: AppText.body,
-            ),
-            const SizedBox(height: 18),
-            PrimaryButton(
-              label: 'YA, SELESAIKAN',
-              onPressed: () => Navigator.pop(ctx, true),
-            ),
-            const SizedBox(height: 8),
-            Center(
-              child: AppTextLink(
-                label: 'Batal',
-                onTap: () => Navigator.pop(ctx, false),
+  // ============================================================
+  // PROGRES PEKERJAAN
+  // ============================================================
+
+  String _progressLabel(int progress) {
+    if (progress == 0) return 'Belum dimulai';
+    if (progress < 25) return 'Persiapan';
+    if (progress < 50) return 'Tahap awal pengerjaan';
+    if (progress < 75) return 'Pengerjaan';
+    if (progress < 100) return 'Penyelesaian';
+    return 'Siap diperiksa';
+  }
+
+  String _formatProgressDate(DateTime date) {
+    final local = date.toLocal();
+
+    return '${local.day.toString().padLeft(2, '0')}/'
+        '${local.month.toString().padLeft(2, '0')}/'
+        '${local.year} '
+        '${local.hour.toString().padLeft(2, '0')}:'
+        '${local.minute.toString().padLeft(2, '0')}';
+  }
+
+  Widget _buildProgressSection() {
+    return StreamBuilder<List<OrderProgressUpdate>>(
+      stream: _progressStream,
+      builder: (context, snapshot) {
+        final updates = snapshot.data ?? [];
+        final latest = updates.isEmpty ? null : updates.first;
+        final progress = latest?.progressPercent ?? 0;
+
+        return Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: AppColors.card,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppColors.mist),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(
+                    Icons.trending_up_rounded,
+                    color: AppColors.navyDeep,
+                    size: 21,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Progres Pekerjaan',
+                    style: AppText.label.copyWith(fontSize: 14),
+                  ),
+                ],
               ),
-            ),
-          ],
-        ),
-      ),
+              const SizedBox(height: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('Progres saat ini', style: AppText.body),
+                  Text(
+                    '$progress%',
+                    style: AppText.sectionTitle.copyWith(
+                      fontSize: 25,
+                      color: AppColors.navyDeep,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(20),
+                child: LinearProgressIndicator(
+                  value: progress / 100,
+                  minHeight: 10,
+                  backgroundColor: AppColors.mist,
+                  color: Colors.green,
+                ),
+              ),
+              const SizedBox(height: 9),
+              Text(
+                latest == null
+                    ? 'Belum ada pembaruan progres.'
+                    : _progressLabel(progress),
+                style: AppText.subtitle.copyWith(fontSize: 11),
+              ),
+              const Divider(height: 28),
+              Text(
+                'Riwayat aktivitas',
+                style: AppText.label.copyWith(fontSize: 12),
+              ),
+              const SizedBox(height: 14),
+              if (snapshot.hasError)
+                Text(
+                  'Gagal memuat riwayat progres. Silakan coba kembali.',
+                  style: AppText.subtitle.copyWith(
+                    color: Colors.red,
+                    fontSize: 11,
+                  ),
+                )
+              else if (snapshot.connectionState == ConnectionState.waiting &&
+                  updates.isEmpty)
+                const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(12),
+                    child: CircularProgressIndicator(),
+                  ),
+                )
+              else if (updates.isEmpty)
+                Text(
+                  'Belum ada aktivitas yang dicatat oleh Seller.',
+                  style: AppText.subtitle.copyWith(fontSize: 11),
+                )
+              else
+                ...updates.map(
+                  (item) => Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.check_circle_rounded,
+                          size: 19,
+                          color: Colors.green,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${item.progressPercent}% - '
+                                '${_progressLabel(item.progressPercent)}',
+                                style: AppText.label.copyWith(fontSize: 12),
+                              ),
+                              const SizedBox(height: 5),
+                              Text(
+                                item.activityNote,
+                                style: AppText.body.copyWith(fontSize: 12),
+                              ),
+                              const SizedBox(height: 5),
+                              Text(
+                                _formatProgressDate(item.createdAt),
+                                style: AppText.subtitle.copyWith(fontSize: 10),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              if (latest != null)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    'Pembaruan terbaru',
+                    style: AppText.subtitle.copyWith(fontSize: 10),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
-
-    if (ok == true) {
-      _showMessage(
-        'Integrasi penyelesaian pesanan ke Supabase '
-        'akan dikerjakan pada tahap berikutnya.',
-      );
-    }
   }
 
-  // Informasi status pembayaran.
+  // ============================================================
+  // STATUS PEMBAYARAN
+  // ============================================================
+
   Widget _buildPaymentInfo(PlacedOrder order) {
     final paymentStatus = order.paymentStatus.toLowerCase();
 
@@ -409,11 +897,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       ),
       child: Row(
         children: [
-          Icon(
-            icon,
-            color: color,
-            size: 22,
-          ),
+          Icon(icon, color: color, size: 22),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -421,9 +905,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
               children: [
                 Text(
                   'Status pembayaran',
-                  style: AppText.subtitle.copyWith(
-                    fontSize: 10.5,
-                  ),
+                  style: AppText.subtitle.copyWith(fontSize: 10.5),
                 ),
                 const SizedBox(height: 3),
                 Text(
@@ -447,6 +929,10 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
     );
   }
 
+  // ============================================================
+  // BUILD HALAMAN
+  // ============================================================
+
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<PlacedOrder?>(
@@ -459,9 +945,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
             children: [
               Padding(
                 padding: EdgeInsets.only(top: 60),
-                child: Center(
-                  child: CircularProgressIndicator(),
-                ),
+                child: Center(child: CircularProgressIndicator()),
               ),
             ],
           );
@@ -525,17 +1009,25 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
     );
   }
 
-  Widget _buildDetail(
-    BuildContext context,
-    PlacedOrder order,
-  ) {
+  Widget _buildDetail(BuildContext context, PlacedOrder order) {
     final s = order.service;
     final status = order.status;
     final paymentStatus = order.paymentStatus.toLowerCase();
 
     final canChat = status != OrderStatus.menunggu;
-    final isPaid = paymentStatus == 'paid';
     final isPaymentPending = paymentStatus == 'pending';
+
+    final showPaymentInfo =
+        status == OrderStatus.menungguPembayaran ||
+        status == OrderStatus.selesai;
+
+    final showProgress = [
+      OrderStatus.dikerjakan,
+      OrderStatus.menungguReview,
+      OrderStatus.revisi,
+      OrderStatus.menungguPembayaran,
+      OrderStatus.selesai,
+    ].contains(status);
 
     return FlowScaffold(
       title: 'Detail pesanan',
@@ -568,7 +1060,32 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
                         onPressed: null,
                       ),
                     ],
-                  OrderStatus.dikerjakan when !isPaid => [
+                  OrderStatus.diterima => [
+                      const PrimaryButton(
+                        label: 'SELLER TELAH MENERIMA PESANAN',
+                        onPressed: null,
+                      ),
+                    ],
+                  OrderStatus.dikerjakan => [
+                      const PrimaryButton(
+                        label: 'PESANAN SEDANG DIKERJAKAN',
+                        onPressed: null,
+                      ),
+                    ],
+                  OrderStatus.menungguReview => [
+                      const PrimaryButton(
+                        label: 'HASIL MENUNGGU PEMERIKSAAN',
+                        onPressed: null,
+                      ),
+                    ],
+                  OrderStatus.revisi => [
+                      const SecondaryButton(
+                        label: 'SELLER SEDANG MENGERJAKAN REVISI',
+                        tonal: true,
+                        onPressed: null,
+                      ),
+                    ],
+                  OrderStatus.menungguPembayaran => [
                       Stack(
                         alignment: Alignment.center,
                         children: [
@@ -604,30 +1121,6 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
                         ],
                       ),
                     ],
-                  OrderStatus.dikerjakan => [
-                      PrimaryButton(
-                        label: 'SELESAIKAN PESANAN',
-                        onPressed: () => _finish(context, order),
-                      ),
-                      const SizedBox(height: 10),
-                      SecondaryButton(
-                        label: 'AJUKAN REVISI',
-                        tonal: true,
-                        onPressed: () => Navigator.push(
-                          context,
-                          appRoute(
-                            RevisionFormPage(order: order),
-                          ),
-                        ),
-                      ),
-                    ],
-                  OrderStatus.revisi => [
-                      const SecondaryButton(
-                        label: 'LIHAT STATUS REVISI',
-                        tonal: true,
-                        onPressed: null,
-                      ),
-                    ],
                   OrderStatus.selesai => [
                       if (order.reviewed)
                         const SecondaryButton(
@@ -646,21 +1139,44 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
             ),
           ),
           const SizedBox(height: 8),
-          if (!order.reviewed && status == OrderStatus.selesai)
+          if (status == OrderStatus.menunggu)
             Text(
-              'Beri ulasan setelah pesanan/revisi selesai.',
-              style: AppText.subtitle.copyWith(
-                fontSize: 10.5,
-              ),
+              'Pesanan sedang menunggu konfirmasi dari Seller.',
+              style: AppText.subtitle.copyWith(fontSize: 10.5),
             ),
-          if (status == OrderStatus.dikerjakan && !isPaid)
+          if (status == OrderStatus.diterima)
+            Text(
+              'Seller telah menerima pesanan. Pekerjaan akan segera dimulai.',
+              style: AppText.subtitle.copyWith(fontSize: 10.5),
+            ),
+          if (status == OrderStatus.dikerjakan)
+            Text(
+              'Seller sedang mengerjakan pesanan. Pembayaran dilakukan '
+              'setelah hasil pekerjaan disetujui.',
+              style: AppText.subtitle.copyWith(fontSize: 10.5),
+            ),
+          if (status == OrderStatus.menungguReview)
+            Text(
+              'Periksa hasil pekerjaan yang telah dikirim oleh Seller.',
+              style: AppText.subtitle.copyWith(fontSize: 10.5),
+            ),
+          if (status == OrderStatus.revisi)
+            Text(
+              'Seller sedang memperbaiki hasil berdasarkan permintaan revisi.',
+              style: AppText.subtitle.copyWith(fontSize: 10.5),
+            ),
+          if (status == OrderStatus.menungguPembayaran)
             Text(
               isPaymentPending
-                  ? 'Selesaikan pembayaran agar Seller dapat memulai pekerjaan.'
-                  : 'Lakukan pembayaran terlebih dahulu agar pekerjaan dapat dimulai.',
-              style: AppText.subtitle.copyWith(
-                fontSize: 10.5,
-              ),
+                  ? 'Pembayaran QRIS sedang menunggu penyelesaian.'
+                  : 'Hasil pekerjaan telah disetujui. Silakan lakukan '
+                      'pembayaran untuk menyelesaikan pesanan.',
+              style: AppText.subtitle.copyWith(fontSize: 10.5),
+            ),
+          if (!order.reviewed && status == OrderStatus.selesai)
+            Text(
+              'Beri ulasan setelah pembayaran dan pesanan selesai.',
+              style: AppText.subtitle.copyWith(fontSize: 10.5),
             ),
         ],
       ),
@@ -678,9 +1194,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
               children: [
                 Text(
                   s.title,
-                  style: AppText.label.copyWith(
-                    fontSize: 13.5,
-                  ),
+                  style: AppText.label.copyWith(fontSize: 13.5),
                 ),
                 const SizedBox(height: 6),
                 Row(
@@ -689,18 +1203,14 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
                       child: Text(
                         '${s.seller} • '
                         '${formatTanggalPendek(order.deadline)}',
-                        style: AppText.subtitle.copyWith(
-                          fontSize: 11,
-                        ),
+                        style: AppText.subtitle.copyWith(fontSize: 11),
                       ),
                     ),
                     Text(
                       order.price == null
                           ? 'Menunggu harga'
                           : formatRupiah(order.price!),
-                      style: AppText.label.copyWith(
-                        fontSize: 11.5,
-                      ),
+                      style: AppText.label.copyWith(fontSize: 11.5),
                     ),
                   ],
                 ),
@@ -713,10 +1223,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
         // Status pesanan.
         Reveal(
           index: 1,
-          child: Text(
-            'Status pesanan',
-            style: AppText.sectionTitle,
-          ),
+          child: Text('Status pesanan', style: AppText.sectionTitle),
         ),
         const SizedBox(height: 10),
         Reveal(
@@ -749,66 +1256,58 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
         ),
         const SizedBox(height: 22),
 
-        // Informasi pembayaran.
-        Reveal(
-          index: 3,
-          child: Text(
-            'Informasi pembayaran',
-            style: AppText.sectionTitle,
+        // Progres pekerjaan.
+        if (showProgress) ...[
+          Reveal(
+            index: 3,
+            child: Text(
+              'Progres pekerjaan',
+              style: AppText.sectionTitle,
+            ),
           ),
-        ),
-        const SizedBox(height: 10),
-        Reveal(
-          index: 4,
-          child: _buildPaymentInfo(order),
-        ),
-        const SizedBox(height: 22),
+          const SizedBox(height: 10),
+          Reveal(
+            index: 4,
+            child: _buildProgressSection(),
+          ),
+          const SizedBox(height: 22),
+        ],
 
-        // Hasil pesanan.
+        // Hasil pekerjaan dan review Client.
         Reveal(
           index: 5,
           child: Text(
-            'Hasil pesanan',
+            'Hasil pekerjaan',
             style: AppText.sectionTitle,
           ),
         ),
         const SizedBox(height: 10),
         Reveal(
           index: 6,
-          child: order.result == null
-              ? Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: AppColors.card,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    'Belum ada hasil dari penyedia jasa.',
-                    style: AppText.body,
-                  ),
-                )
-              : Pressable(
-                  onTap: () => Navigator.push(
-                    context,
-                    appRoute(ResultPage(order: order)),
-                  ),
-                  scale: 0.98,
-                  child: FileRow(
-                    file: order.result!,
-                    trailing: const Icon(
-                      Icons.arrow_downward_rounded,
-                      size: 18,
-                      color: AppColors.navyDeep,
-                    ),
-                  ),
-                ),
+          child: _buildDeliverablesSection(order),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 22),
+
+        // Informasi pembayaran.
+        if (showPaymentInfo) ...[
+          Reveal(
+            index: 7,
+            child: Text(
+              'Informasi pembayaran',
+              style: AppText.sectionTitle,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Reveal(
+            index: 8,
+            child: _buildPaymentInfo(order),
+          ),
+          const SizedBox(height: 22),
+        ],
 
         // Komunikasi Client dan Seller.
         Reveal(
-          index: 7,
+          index: 9,
           child: Column(
             children: [
               Container(
@@ -823,9 +1322,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
                   children: [
                     Text(
                       'Komunikasi',
-                      style: AppText.label.copyWith(
-                        fontSize: 11.5,
-                      ),
+                      style: AppText.label.copyWith(fontSize: 11.5),
                     ),
                     const SizedBox(height: 3),
                     Text(
@@ -840,9 +1337,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
               ),
               const SizedBox(height: 8),
               Pressable(
-                onTap: _openingChat
-                    ? null
-                    : () => _openChat(order),
+                onTap: _openingChat ? null : () => _openChat(order),
                 scale: 0.98,
                 child: Container(
                   padding: const EdgeInsets.symmetric(
@@ -861,16 +1356,12 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
                           children: [
                             Text(
                               'Chat dengan ${s.seller}',
-                              style: AppText.label.copyWith(
-                                fontSize: 12,
-                              ),
+                              style: AppText.label.copyWith(fontSize: 12),
                             ),
                             if (!canChat)
                               Text(
                                 'Tersedia setelah pesanan diterima',
-                                style: AppText.subtitle.copyWith(
-                                  fontSize: 10,
-                                ),
+                                style: AppText.subtitle.copyWith(fontSize: 10),
                               ),
                           ],
                         ),
@@ -879,9 +1370,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
                         const SizedBox(
                           width: 18,
                           height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                          ),
+                          child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       else
                         const Icon(

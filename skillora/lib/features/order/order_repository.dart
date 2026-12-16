@@ -19,18 +19,13 @@ class OrderRepository {
     try {
       final response = await client.functions.invoke(
         'create-payment',
-        body: {
-          'order_id': orderId,
-        },
+        body: {'order_id': orderId},
       );
 
       final data = response.data;
 
       if (response.status < 200 || response.status >= 300) {
-        final message = data is Map
-            ? data['message']?.toString()
-            : null;
-
+        final message = data is Map ? data['message']?.toString() : null;
         throw Exception(
           message ?? 'Gagal membuat transaksi pembayaran.',
         );
@@ -51,9 +46,7 @@ class OrderRepository {
 
       return result;
     } catch (e) {
-      if (e is Exception) {
-        rethrow;
-      }
+      if (e is Exception) rethrow;
 
       throw Exception(
         'Gagal menghubungi layanan pembayaran: $e',
@@ -122,11 +115,8 @@ class OrderRepository {
 
     final rows = List<Map<String, dynamic>>.from(response);
 
-    if (rows.isEmpty) {
-      return [];
-    }
+    if (rows.isEmpty) return [];
 
-    // Ambil layanan dari marketplace Supabase.
     final services = await ServiceRepository.fetchAll();
 
     final serviceMap = {
@@ -139,7 +129,6 @@ class OrderRepository {
       final serviceId = row['service_id'].toString();
       final service = serviceMap[serviceId];
 
-      // Lewati jika layanan tidak ditemukan.
       if (service == null) continue;
 
       final status = _mapStatus(
@@ -156,7 +145,6 @@ class OrderRepository {
 
       final price = row['harga_kesepakatan'];
 
-      // Informasi pembayaran.
       final paymentExpiry = DateTime.tryParse(
         row['payment_expiry']?.toString() ?? '',
       );
@@ -169,20 +157,12 @@ class OrderRepository {
           message: row['deskripsi_kebutuhan']?.toString() ?? '',
           deadline: deadline ?? createdAt ?? DateTime.now(),
           price: price is num ? price.round() : null,
-
-          // Data pembayaran dari Supabase.
           paymentStatus:
               row['status_pembayaran']?.toString() ?? 'unpaid',
-
           paymentReference:
               row['payment_reference']?.toString(),
-
-          qrisUrl:
-              row['qris_url']?.toString(),
-
-          qrisString:
-              row['qris_string']?.toString(),
-
+          qrisUrl: row['qris_url']?.toString(),
+          qrisString: row['qris_string']?.toString(),
           paymentExpiry: paymentExpiry,
         ),
       );
@@ -211,13 +191,21 @@ class OrderRepository {
         return OrderStatus.menunggu;
 
       case 'accepted':
-      case 'dikerjakan':
+        return OrderStatus.diterima;
+
       case 'in_progress':
         return OrderStatus.dikerjakan;
 
+      case 'pending_review':
+        return OrderStatus.menungguReview;
+
+      case 'revision_requested':
       case 'revision':
       case 'revisi':
         return OrderStatus.revisi;
+
+      case 'awaiting_payment':
+        return OrderStatus.menungguPembayaran;
 
       case 'completed':
       case 'selesai':
